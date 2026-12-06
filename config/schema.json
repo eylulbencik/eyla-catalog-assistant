@@ -1,0 +1,48 @@
+{
+  "output_language": "tr",
+  "fields": {
+    "description": {
+      "purpose": "Main product description in the owner's voice",
+      "min_chars": 300,
+      "max_chars": 900
+    },
+    "short_description": {
+      "purpose": "1-2 sentence summary shown next to the price",
+      "max_chars": 200
+    },
+    "color": {
+      "purpose": "Dominant colors visible in the photos",
+      "min_items": 1,
+      "max_items": 3
+    },
+    "tags": {
+      "purpose": "Search tags for the store",
+      "min_items": 3,
+      "max_items": 8
+    },
+    "seo_title": {
+      "purpose": "Title shown in Google results",
+      "max_chars": 60
+    },
+    "meta_description": {
+      "purpose": "Snippet shown under the title in Google results",
+      "min_chars": 120,
+      "max_chars": 155
+    },
+    "image_alt": {
+      "purpose": "Alt text for each product photo, for accessibility and image search",
+      "max_chars": 125
+    },
+    "instagram_caption": {
+      "purpose": "Instagram post text with hashtags",
+      "max_chars": 1000,
+      "max_hashtags": 10
+    }
+  },
+  "facts_rules": [
+    "Use only the stone types, sizes, clasp type and extension chain given in the product data.",
+    "Never mention price, stock or delivery time.",
+    "If a fact is missing from the data, leave it out instead of guessing.",
+    "Pearl term: use 'Tatlı Su İncisi'. 'Gerçek inci' or 'doğal inci' may appear only in text and tags."
+  ]
+}
