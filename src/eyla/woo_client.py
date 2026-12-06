@@ -1,0 +1,69 @@
+import os
+from typing import Self
+
+import httpx
+from dotenv import load_dotenv
+
+from eyla.models import Product
+
+_REQUIRED_ENV = ("WC_BASE_URL", "WP_USERNAME", "WP_APP_PASSWORD")
+
+
+class WooError(Exception):
+    """WooCommerce ile konuşurken oluşan anlaşılır hata."""
+
+
+class WooClient:
+    """WooCommerce REST API için SADECE OKUYAN istemci (yalnızca GET)."""
+
+    def __init__(self, base_url: str, username: str, app_password: str) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._username = username
+        self._app_password = app_password
+        self._http = httpx.Client(
+            base_url=self._base_url,
+            auth=httpx.BasicAuth(username, app_password),
+            timeout=30.0,
+        )
+
+    def __repr__(self) -> str:  # toString() muadili; parola yok
+        return f"WooClient(base_url={self._base_url!r})"
+
+    @classmethod
+    def from_env(cls) -> Self:
+        load_dotenv()
+        missing = [key for key in _REQUIRED_ENV if not os.getenv(key)]
+        if missing:
+            raise WooError(f".env içinde eksik değişken(ler): {', '.join(missing)}")
+        return cls(*(os.environ[key] for key in _REQUIRED_ENV))
+
+    def list_products(self) -> list[Product]:
+        products: list[Product] = []
+        page, total_pages = 1, 1
+        while page <= total_pages:
+            response = self._get("/wp-json/wc/v3/products", per_page=100, status="any", page=page)
+            total_pages = int(response.headers.get("X-WP-TotalPages", 1))
+            products.extend(Product.from_api(item) for item in response.json())
+            page += 1
+        return products
+
+    def _get(self, path: str, **params: str | int) -> httpx.Response:
+        try:
+            response = self._http.get(path, params=params)
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            hint = {401: "kimlik bilgileri hatalı", 403: "yetki yok", 404: "adres bulunamadı"}.get(code, "")
+            raise WooError(f"HTTP {code} {hint}".strip()) from None
+        except httpx.RequestError as e:
+            raise WooError(f"Bağlantı hatası: {type(e).__name__}") from None
+        return response
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()

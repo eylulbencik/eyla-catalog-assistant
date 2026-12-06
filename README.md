@@ -1,4 +1,4 @@
-# Eyla Katalog Asistanı
+# Eyla Catalog Assistant
 
 ## Problem
 I built and maintain the e-commerce website (WordPress + WooCommerce) for my mother's handmade jewelry business, where she uploads each piece with a name, photos, price and stone type. Writing descriptions, tags, SEO fields and image alt text for every product is tedious and time-consuming for her, so these fields usually stay empty, which hurts both search visibility and sales. This tool reads products from the WooCommerce REST API, drafts these texts in her own writing style, backs up each product before any change, and never touches factual fields like price, stone type, size or stock.
