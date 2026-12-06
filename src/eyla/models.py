@@ -3,15 +3,20 @@ from typing import Any, Self
 from pydantic import BaseModel, ConfigDict
 
 
-def _attribute_options(attributes: list[dict[str, Any]], slug: str, name: str) -> list[str]:
-    """Önce slug'a, bulunamazsa ada göre özelliği bulur; seçenekleri döndürür."""
+def _attribute_options(attributes: list[dict[str, Any]], slug: str) -> list[str]:
+    """Return the options of a global attribute, matched by slug.
+
+    WooCommerce prefixes global attribute slugs with "pa_", so both forms are accepted.
+    """
     for attr in attributes:
-        if attr.get("slug") == slug or (not attr.get("slug") and attr.get("name") == name):
+        if attr.get("slug") in (slug, f"pa_{slug}"):
             return [str(option) for option in attr.get("options", [])]
     return []
 
 
 class Product(BaseModel):
+    """Read-only snapshot of a WooCommerce product."""
+
     model_config = ConfigDict(frozen=True)
 
     id: int
@@ -19,8 +24,11 @@ class Product(BaseModel):
     status: str
     price: str | None
     categories: list[str]
-    tas_turu: list[str]
-    olcu: list[str]
+    stone_types: list[str]
+    bracelet_sizes: list[str]
+    necklace_lengths: list[str]
+    clasp_types: list[str]
+    extension_chain: list[str]
     image_urls: list[str]
 
     @classmethod
@@ -30,9 +38,13 @@ class Product(BaseModel):
             id=data["id"],
             name=data["name"],
             status=data["status"],
-            price=data.get("price") or None,  # WooCommerce boşken "" gönderir
+            price=data.get("price") or None,  # WooCommerce sends "" when empty
             categories=[c["name"] for c in data.get("categories", [])],
-            tas_turu=_attribute_options(attributes, "pa_tas-turu", "Taş türü"),
-            olcu=_attribute_options(attributes, "pa_olcu", "Ölçü"),
+            # Slugs are the store's own identifiers, so they stay in Turkish.
+            stone_types=_attribute_options(attributes, "tas-turu"),
+            bracelet_sizes=_attribute_options(attributes, "bileklik-olcusu"),
+            necklace_lengths=_attribute_options(attributes, "kolye-boyu"),
+            clasp_types=_attribute_options(attributes, "kilit-turu"),
+            extension_chain=_attribute_options(attributes, "uzatma-zinciri"),
             image_urls=[img["src"] for img in data.get("images", [])],
         )

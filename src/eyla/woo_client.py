@@ -10,11 +10,11 @@ _REQUIRED_ENV = ("WC_BASE_URL", "WP_USERNAME", "WP_APP_PASSWORD")
 
 
 class WooError(Exception):
-    """WooCommerce ile konuşurken oluşan anlaşılır hata."""
+    """A clear, readable error raised while talking to WooCommerce."""
 
 
 class WooClient:
-    """WooCommerce REST API için SADECE OKUYAN istemci (yalnızca GET)."""
+    """READ-ONLY client for the WooCommerce REST API (GET requests only)."""
 
     def __init__(self, base_url: str, username: str, app_password: str) -> None:
         self._base_url = base_url.rstrip("/")
@@ -26,7 +26,7 @@ class WooClient:
             timeout=30.0,
         )
 
-    def __repr__(self) -> str:  # toString() muadili; parola yok
+    def __repr__(self) -> str:  # equivalent of toString(); no password
         return f"WooClient(base_url={self._base_url!r})"
 
     @classmethod
@@ -34,7 +34,7 @@ class WooClient:
         load_dotenv()
         missing = [key for key in _REQUIRED_ENV if not os.getenv(key)]
         if missing:
-            raise WooError(f".env içinde eksik değişken(ler): {', '.join(missing)}")
+            raise WooError(f"Missing variable(s) in .env: {', '.join(missing)}")
         return cls(*(os.environ[key] for key in _REQUIRED_ENV))
 
     def list_products(self) -> list[Product]:
@@ -53,10 +53,10 @@ class WooClient:
             response.raise_for_status()
         except httpx.HTTPStatusError as e:
             code = e.response.status_code
-            hint = {401: "kimlik bilgileri hatalı", 403: "yetki yok", 404: "adres bulunamadı"}.get(code, "")
+            hint = {401: "invalid credentials", 403: "forbidden", 404: "address not found"}.get(code, "")
             raise WooError(f"HTTP {code} {hint}".strip()) from None
         except httpx.RequestError as e:
-            raise WooError(f"Bağlantı hatası: {type(e).__name__}") from None
+            raise WooError(f"Connection error: {type(e).__name__}") from None
         return response
 
     def close(self) -> None:
