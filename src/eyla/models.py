@@ -25,6 +25,8 @@ class Product(BaseModel):
     price: str | None
     categories: list[str]
     stone_types: list[str]
+    metal: list[str] = []
+    pearl_size: list[str] = []
     bracelet_sizes: list[str]
     necklace_lengths: list[str]
     clasp_types: list[str]
@@ -42,6 +44,8 @@ class Product(BaseModel):
             categories=[c["name"] for c in data.get("categories", [])],
             # Slugs are the store's own identifiers, so they stay in Turkish.
             stone_types=_attribute_options(attributes, "tas-turu"),
+            metal=_attribute_options(attributes, "metal"),
+            pearl_size=_attribute_options(attributes, "inci-boyutu"),
             bracelet_sizes=_attribute_options(attributes, "bileklik-olcusu"),
             necklace_lengths=_attribute_options(attributes, "kolye-boyu"),
             clasp_types=_attribute_options(attributes, "kilit-turu"),

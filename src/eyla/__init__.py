@@ -10,14 +10,25 @@ from eyla.woo_client import WooClient, WooError
 BRACELET_KEYWORD = "bileklik"
 NECKLACE_KEYWORD = "kolye"
 SET_KEYWORD = "set"
+# Stone values also come from the store; this one marks pearl products.
+PEARL_KEYWORD = "İnci"
+
+
+def _fold(text: str) -> str:
+    """Casefold, then drop the combining dot that "İ".casefold() leaves ("i\u0307"),
+    so "İnci", "inci" and "İNCİ" all compare equal."""
+    return text.casefold().replace("\u0307", "")
 
 
 def _missing_fields(product: Product) -> list[str]:
     """Return the labels of required attributes that are empty for this product."""
     category = " ".join(product.categories).casefold()
     is_set = SET_KEYWORD in category
+    has_pearl = any(_fold(PEARL_KEYWORD) in _fold(stone) for stone in product.stone_types)
     required = [
         ("stone type", product.stone_types, True),
+        ("metal", product.metal, True),
+        ("pearl size", product.pearl_size, has_pearl),
         ("clasp type", product.clasp_types, True),
         ("extension chain", product.extension_chain, True),
         ("bracelet size", product.bracelet_sizes, BRACELET_KEYWORD in category or is_set),
@@ -55,12 +66,13 @@ def main() -> None:
         raise SystemExit(1) from None
 
     table = Table(title=f"Products ({len(products)})")
-    for column in ("ID", "Name", "Status", "Price", "Category", "Stone", "Size", "Clasp", "Extension", "Photos"):
+    for column in ("ID", "Name", "Status", "Price", "Category", "Stone", "Metal", "Size", "Pearl size", "Clasp", "Extension", "Photos"):
         table.add_column(column)
     for p in products:
         table.add_row(
             str(p.id), p.name, p.status, p.price or "-",
-            ", ".join(p.categories), ", ".join(p.stone_types) or "-", _size(p),
+            ", ".join(p.categories), ", ".join(p.stone_types) or "-",
+            ", ".join(p.metal) or "-", _size(p), ", ".join(p.pearl_size) or "-",
             ", ".join(p.clasp_types) or "-", ", ".join(p.extension_chain) or "-",
             str(len(p.image_urls)),
         )
