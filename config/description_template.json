@@ -1,0 +1,39 @@
+{
+  "sections": [
+    {"id": "intro", "source": "llm"},
+    {"id": "specs", "source": "attributes"},
+    {"id": "care", "source": "fixed"},
+    {"id": "packaging", "source": "fixed"},
+    {"id": "shipping", "source": "fixed"}
+  ],
+  "intro_rules": {
+    "sentences": "2-3",
+    "must_end_with": "✨",
+    "pearl_term": "gerçek tatlı su incisi",
+    "pearl_term_max_uses": 1,
+    "variation_framing": "Describe differences between pearls as a gift of nature, never as a flaw.",
+    "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'."
+  },
+  "stone_meanings": {},
+  "spec_labels": {
+    "stone_types": "Materyal",
+    "metal": "Metal",
+    "pearl_size": "İnci boyutu",
+    "clasp_types": "Kilit",
+    "bracelet_sizes": "Bileklik ölçüsü",
+    "necklace_lengths": "Kolye boyu",
+    "extension_chain": "Uzatma zinciri"
+  },
+  "fixed_text": {
+    "care_title": "Bakım",
+    "care": [
+      "Parfüm, saç spreyi ve makyaj ürünleriyle temas ettirmeyin.",
+      "Sabun ve deterjanla yıkamayın.",
+      "Ultrasonik veya buharlı temizleyicide temizlemeyin.",
+      "Yüksek sıcaklıktan uzak tutun.",
+      "Diğer takılarla aynı yerde saklamayın."
+    ],
+    "packaging": "Özenle paketlenerek gönderilir.",
+    "shipping": "Siparişiniz 24 saat içinde kargoda."
+  }
+}
