@@ -1,4 +1,5 @@
 import re
+import sys
 from pathlib import Path
 
 from rich.console import Console
@@ -7,6 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
+from eyla.gemini_writer import GeminiError, GeminiIntroWriter
 from eyla.models import Product
 from eyla.text import fold
 from eyla.woo_client import WooClient, WooError
@@ -57,7 +59,42 @@ def _size(product: Product) -> str:
     return " / ".join(parts) or "-"
 
 
+def _draft(product_id_arg: str) -> None:
+    """Print an LLM-written draft for one product. Read-only: nothing is written to WooCommerce."""
+    console = Console()
+    try:
+        product_id = int(product_id_arg)
+    except ValueError:
+        console.print(f"[red]Error:[/red] product id must be a number, got {product_id_arg!r}")
+        raise SystemExit(2) from None
+    try:
+        with WooClient.from_env() as client:
+            product = client.get_product(product_id)
+        generator = SuggestionGenerator(
+            CONFIG_DIR / "description_template.json",
+            CONFIG_DIR / "banned_phrases.json",
+            GeminiIntroWriter.from_env(),
+        )
+        prompt = generator.build_prompt(product)
+        draft = generator.generate(product)
+    except (WooError, GeminiError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+
+    console.print(Panel(Text(prompt), title="Prompt"))
+    console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
+    hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
+    console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
+
+
 def main() -> None:
+    args = sys.argv[1:]
+    if args and args[0] == "draft":
+        if len(args) != 2:
+            Console().print("[red]Usage:[/red] eyla draft <product_id>")
+            raise SystemExit(2)
+        _draft(args[1])
+        return
     console = Console()
     try:
         with WooClient.from_env() as client:

@@ -47,6 +47,9 @@ class WooClient:
             page += 1
         return products
 
+    def get_product(self, product_id: int) -> Product:
+        return Product.from_api(self._get(f"/wp-json/wc/v3/products/{product_id}").json())
+
     def _get(self, path: str, **params: str | int) -> httpx.Response:
         try:
             response = self._http.get(path, params=params)
