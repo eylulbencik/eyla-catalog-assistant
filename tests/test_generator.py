@@ -28,3 +28,13 @@ def generator() -> SuggestionGenerator:
 )
 def test_find_banned_handles_turkish_suffixes(generator, text, expected):
     assert generator.find_banned(text) == expected
+
+
+def test_ensure_ending_appends_symbol_to_last_paragraph_only(generator):
+    intro = "Bu bileklik günlük kullanıma uygundur.\n\nHer inci doğanın farklı bir dokunuşudur."
+    assert generator.ensure_ending(intro) == f"{intro} ✨"
+
+
+def test_ensure_ending_keeps_two_paragraph_intro_that_already_ends_with_symbol(generator):
+    intro = "Bu bileklik zariftir.\n\nHer inci benzersizdir ✨"
+    assert generator.ensure_ending(intro) == intro

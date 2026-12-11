@@ -7,7 +7,10 @@
     {"id": "shipping", "source": "fixed"}
   ],
   "intro_rules": {
-    "sentences": "2-3",
+    "format": "Exactly two paragraphs separated by one blank line.",
+    "paragraph_1": "1-2 sentences that introduce the piece.",
+    "paragraph_2": "Exactly 1 sentence about the natural variation of the pearls; it must end with the closing symbol.",
+    "product_name": "Do not repeat the full product name; start naturally, e.g. 'Bu bileklik'.",
     "must_end_with": "✨",
     "pearl_term": "gerçek tatlı su incisi",
     "pearl_term_max_uses": 1,
@@ -34,6 +37,6 @@
       "Diğer takılarla aynı yerde saklamayın."
     ],
     "packaging": "Takınız, el emeğine yakışır bir özenle paketlenip size ulaştırılır 🤍",
-    "shipping": "Siparişiniz 24 saat içinde kargoda."
+    "shipping": "🚚 Siparişiniz 24 saat içinde kargoda."
   }
 }
