@@ -1,10 +1,17 @@
 import re
+from pathlib import Path
 
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
+from rich.text import Text
 
+from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.models import Product
+from eyla.text import fold
 from eyla.woo_client import WooClient, WooError
+
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 
 # Category names come from the store, so these keywords are in Turkish.
 BRACELET_KEYWORD = "bileklik"
@@ -14,17 +21,11 @@ SET_KEYWORD = "set"
 PEARL_KEYWORD = "İnci"
 
 
-def _fold(text: str) -> str:
-    """Casefold, then drop the combining dot that "İ".casefold() leaves ("i\u0307"),
-    so "İnci", "inci" and "İNCİ" all compare equal."""
-    return text.casefold().replace("\u0307", "")
-
-
 def _missing_fields(product: Product) -> list[str]:
     """Return the labels of required attributes that are empty for this product."""
     category = " ".join(product.categories).casefold()
     is_set = SET_KEYWORD in category
-    has_pearl = any(_fold(PEARL_KEYWORD) in _fold(stone) for stone in product.stone_types)
+    has_pearl = any(fold(PEARL_KEYWORD) in fold(stone) for stone in product.stone_types)
     required = [
         ("stone type", product.stone_types, True),
         ("metal", product.metal, True),
@@ -77,6 +78,17 @@ def main() -> None:
             str(len(p.image_urls)),
         )
     console.print(table)
+
+    if products:
+        generator = SuggestionGenerator(
+            CONFIG_DIR / "description_template.json",
+            CONFIG_DIR / "banned_phrases.json",
+            FakeIntroWriter(),
+        )
+        draft = generator.generate(products[0])
+        console.print(Panel(Text(draft.full_text), title=f"Draft: #{products[0].id} {products[0].name}"))
+        hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
+        console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
     warnings = [(p, missing) for p in products if (missing := _missing_fields(p))]
     console.print(f"\n[bold yellow]Warnings ({len(warnings)})[/bold yellow]")
