@@ -1,4 +1,6 @@
+import difflib
 import html
+import re
 from collections.abc import Callable
 from enum import Enum
 from typing import Protocol
@@ -36,6 +38,18 @@ def to_html(text: str) -> str:
     """Plain draft text -> HTML: blank line starts a paragraph, a single newline becomes <br>."""
     paragraphs = (html.escape(block).replace("\n", "<br>") for block in text.split("\n\n"))
     return "\n".join(f"<p>{p}</p>" for p in paragraphs)
+
+
+def normalize_html(value: str) -> str:
+    """Canonical form for comparing what we sent with what WordPress stored.
+
+    WordPress may rewrite the markup on save (<br> -> <br />, newlines between paragraphs,
+    entities for emoji), so these differences are not real mismatches.
+    """
+    value = html.unescape(value)
+    value = re.sub(r"<br\s*/?>", "<br>", value)
+    value = re.sub(r">\s+<", "><", value)
+    return value.strip()
 
 
 def apply_description(
@@ -84,8 +98,16 @@ def apply_description(
 
     client.update_description(product.id, new_html)
 
-    if client.get_product(product.id).description != new_html:
+    stored = normalize_html(client.get_product(product.id).description)
+    expected = normalize_html(new_html)
+    if stored != expected:
         console.print("[red]Written, but the stored description does not match what was sent. Check the store.[/red]")
+        diff = difflib.unified_diff(
+            [repr(line) for line in expected.splitlines(keepends=True)],
+            [repr(line) for line in stored.splitlines(keepends=True)],
+            "sent (normalized)", "stored (normalized)", lineterm="",
+        )
+        console.print(Text("\n".join(diff)))
         return Outcome.MISMATCH
     console.print("[green]Written and verified: stored description matches.[/green]")
     return Outcome.WRITTEN

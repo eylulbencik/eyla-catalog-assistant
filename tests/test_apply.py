@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from eyla.apply import Outcome, apply_description, to_html
+from eyla.apply import Outcome, apply_description, normalize_html, to_html
 from eyla.backup import BackupStore
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.models import Product
@@ -150,3 +150,41 @@ def test_woo_client_sends_only_description_key():
     assert seen[0].url.path == "/wp-json/wc/v3/products/7"
     import json
     assert json.loads(seen[0].content) == {"description": "<p>x</p>"}
+
+
+def test_normalize_ignores_newlines_between_paragraphs_and_trailing_newline():
+    assert normalize_html("<p>a</p>\n<p>b</p>\n") == normalize_html("<p>a</p><p>b</p>")
+
+
+def test_normalize_treats_emoji_entity_like_emoji():
+    assert normalize_html("<p>kargoda &#127769; &amp; hazır</p>") == normalize_html("<p>kargoda 🌙 & hazır</p>")
+
+
+def test_normalize_treats_self_closing_br_like_br():
+    assert normalize_html("<p>a<br />b</p>") == normalize_html("<p>a<br>b</p>")
+
+
+def test_normalize_keeps_real_text_differences():
+    assert normalize_html("<p>a</p>") != normalize_html("<p>b</p>")
+
+
+def test_wordpress_reformatting_is_not_a_mismatch():
+    events: list = []
+    wp = lambda s: s.replace("<br>", "<br />").replace("</p>\n<p>", "</p>\n\n<p>") + "\n"
+    client = FakeClient(events, normalize=wp)
+    outcome, _ = run(client, RecordingStore(events))
+    assert outcome is Outcome.WRITTEN
+
+
+def test_real_mismatch_prints_a_diff():
+    import io
+
+    events: list = []
+    client = FakeClient(events, normalize=lambda s: s.replace("kargoda", "KARGODA"))
+    buf = io.StringIO()
+    outcome = apply_description(
+        client, generator(), RecordingStore(events), 7,
+        write=True, ask=lambda _: "y", console=Console(file=buf, width=200),
+    )
+    assert outcome is Outcome.MISMATCH
+    assert "sent (normalized)" in buf.getvalue() and "KARGODA" in buf.getvalue()
