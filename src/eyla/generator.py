@@ -114,6 +114,7 @@ class SuggestionGenerator:
             "specs": "\n".join(specs),
             "care": "\n".join([fixed["care_title"], *(f"• {line}" for line in fixed["care"])]),
             "packaging": fixed["packaging"],
+            "styling_tip": fixed["styling_tip"],
             "shipping": fixed["shipping"],
         }
         ordered = [blocks[section["id"]] for section in self._template["sections"]]

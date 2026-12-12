@@ -4,6 +4,7 @@
     {"id": "specs", "source": "attributes"},
     {"id": "care", "source": "fixed"},
     {"id": "packaging", "source": "fixed"},
+    {"id": "styling_tip", "source": "fixed"},
     {"id": "shipping", "source": "fixed"}
   ],
   "intro_rules": {
@@ -14,6 +15,8 @@
     "must_end_with": "✨",
     "pearl_term": "gerçek tatlı su incisi",
     "pearl_shape": "If the product name contains a pearl shape word (barok, amorf, oval, yuvarlak), put it right before the pearl term, e.g. 'gerçek barok tatlı su incisi'.",
+    "no_clasp": "Do not mention the clasp type (kilit) in the intro; it belongs only in the specs.",
+    "no_metal": "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro; they belong only in the specs.",
     "pearl_term_max_uses": 1,
     "variation_framing": "Describe differences between pearls as a gift of nature, never as a flaw.",
     "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'."
@@ -38,6 +41,7 @@
       "Diğer takılarla aynı yerde saklamayın."
     ],
     "packaging": "Takınız, el emeğine yakışır bir özenle paketlenip size ulaştırılır 🤍",
+    "styling_tip": "Takınız kombininizin son dokunuşu, günün sonunda ilk çıkardığınız parça olsun 🌙",
     "shipping": "🚚 Siparişiniz 24 saat içinde kargoda."
   }
 }

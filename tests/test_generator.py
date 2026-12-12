@@ -50,3 +50,26 @@ def test_prompt_contains_pearl_shape_rule(generator):
     prompt = generator.build_prompt(product)
     assert "pearl shape word (barok, amorf, oval, yuvarlak)" in prompt
     assert "gerçek barok tatlı su incisi" in prompt
+
+
+def test_draft_has_styling_tip_right_before_shipping(generator):
+    product = Product(
+        id=1, name="Test", status="publish", price=None, categories=[],
+        stone_types=[], bracelet_sizes=[], necklace_lengths=[], clasp_types=[],
+        extension_chain=[], image_urls=[],
+    )
+    blocks = generator.generate(product).full_text.split("\n\n")
+    tip = "Takınız kombininizin son dokunuşu, günün sonunda ilk çıkardığınız parça olsun 🌙"
+    shipping = blocks.index("🚚 Siparişiniz 24 saat içinde kargoda.")
+    assert blocks[shipping - 1] == tip
+
+
+def test_prompt_forbids_clasp_and_metal_in_intro(generator):
+    product = Product(
+        id=1, name="Test", status="publish", price=None, categories=[],
+        stone_types=[], bracelet_sizes=[], necklace_lengths=[], clasp_types=[],
+        extension_chain=[], image_urls=[],
+    )
+    prompt = generator.build_prompt(product)
+    assert "Do not mention the clasp type (kilit) in the intro" in prompt
+    assert "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro" in prompt
