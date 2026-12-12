@@ -30,11 +30,11 @@
   ],
   "short_description": {
     "max_chars": 120,
-    "must_end_with": "🤍",
+    "must_end_with": "🐚",
     "inherited_intro_rules": ["pearl_term", "pearl_term_max_uses", "pearl_shape", "stone_meanings"],
     "rules": {
       "format": "Exactly one Turkish sentence, at most 120 characters including the closing symbol.",
-      "must_end_with": "🤍",
+      "must_end_with": "🐚",
       "product_name": "Do not repeat the full product name.",
       "natural_sentence": "Write a grammatical, natural Turkish sentence that reads fluently, not a list of keywords.",
       "no_intro_words": "Do not reuse words from the intro (given below); say something different.",

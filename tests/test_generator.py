@@ -131,21 +131,21 @@ def test_short_specs_empty_when_nothing_known(generator):
 def test_short_description_is_sentence_with_ending_then_spec_line():
     g = gen_with(StubWriter(short="Zarif bir tasarım"))
     p = make_product(stone_types=["Tatlı Su İncisi"], bracelet_sizes=["17 cm", "20 cm"])
-    assert g.generate(p).short_description == "Zarif bir tasarım 🤍\nTatlı Su İncisi · 17–20 cm"
+    assert g.generate(p).short_description == "Zarif bir tasarım 🐚\nTatlı Su İncisi · 17–20 cm"
 
 
 def test_short_description_has_no_blank_second_line_without_attributes():
-    draft = gen_with(StubWriter(short="Zarif bir tasarım 🤍")).generate(make_product())
-    assert draft.short_description == "Zarif bir tasarım 🤍"
+    draft = gen_with(StubWriter(short="Zarif bir tasarım 🐚")).generate(make_product())
+    assert draft.short_description == "Zarif bir tasarım 🐚"
 
 
 def test_short_sentence_over_120_chars_is_reported():
-    draft = gen_with(StubWriter(short="a" * 119)).generate(make_product())  # 119 + " 🤍" = 121
+    draft = gen_with(StubWriter(short="a" * 119)).generate(make_product())  # 119 + " 🐚" = 121
     assert draft.short_too_long is True
 
 
 def test_short_sentence_of_exactly_120_chars_is_fine():
-    draft = gen_with(StubWriter(short="a" * 118)).generate(make_product())  # 118 + " 🤍" = 120
+    draft = gen_with(StubWriter(short="a" * 118)).generate(make_product())  # 118 + " 🐚" = 120
     assert draft.short_too_long is False
 
 
@@ -157,7 +157,7 @@ def test_banned_phrase_in_short_sentence_is_found():
 def test_short_prompt_contains_all_rules(generator):
     prompt = generator.build_short_prompt(make_product(name="Barok İnci Bileklik"))
     assert "at most 120 characters" in prompt
-    assert "🤍" in prompt
+    assert "🐚" in prompt
     assert "gerçek tatlı su incisi" in prompt  # pearl term
     assert "pearl shape word (barok, amorf, oval, yuvarlak)" in prompt
     assert "Stone meanings" in prompt

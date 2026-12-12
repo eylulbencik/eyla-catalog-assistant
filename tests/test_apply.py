@@ -232,7 +232,7 @@ def test_both_texts_are_written_and_backed_up():
     run(client, store)
     _, description, short = client.writes[0]
     assert description.startswith("<p>") and short.startswith("<p>") and short.endswith("</p>")
-    assert "🤍" in short
+    assert "🐚" in short
 
 
 def test_short_description_mismatch_is_reported():
@@ -252,4 +252,4 @@ def test_preview_shows_old_and_new_short_description():
         write=False, ask=lambda _: "n", console=Console(file=buf, width=200),
     )
     out = buf.getvalue()
-    assert "old short" in out and "🤍" in out
+    assert "old short" in out and "🐚" in out
