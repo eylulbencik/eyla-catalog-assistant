@@ -13,6 +13,7 @@
     "product_name": "Do not repeat the full product name; start naturally, e.g. 'Bu bileklik'.",
     "must_end_with": "✨",
     "pearl_term": "gerçek tatlı su incisi",
+    "pearl_shape": "If the product name contains a pearl shape word (barok, amorf, oval, yuvarlak), put it right before the pearl term, e.g. 'gerçek barok tatlı su incisi'.",
     "pearl_term_max_uses": 1,
     "variation_framing": "Describe differences between pearls as a gift of nature, never as a flaw.",
     "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'."
