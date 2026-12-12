@@ -34,6 +34,13 @@ class GeminiIntroWriter:
 
     def write_intro(self, product: Product, prompt: str) -> str:
         """Send the prompt to Gemini and return the stripped intro text."""
+        return self._complete(prompt)
+
+    def write_short(self, product: Product, prompt: str) -> str:
+        """Send the short-description prompt to Gemini and return the stripped sentence."""
+        return self._complete(prompt)
+
+    def _complete(self, prompt: str) -> str:
         try:
             response = self._client.models.generate_content(model=self._model, contents=prompt)
         except errors.APIError as e:

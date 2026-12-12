@@ -74,3 +74,146 @@ def test_prompt_forbids_clasp_and_metal_in_intro(generator):
     prompt = generator.build_prompt(product)
     assert "Do not mention the clasp type (kilit) in the intro" in prompt
     assert "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro" in prompt
+
+
+# --- short description -------------------------------------------------------------------------
+
+class StubWriter:
+    def __init__(self, intro="Bu bileklik zariftir.", short="Zarif bir tasarım"):
+        self._intro, self._short = intro, short
+
+    def write_intro(self, product, prompt):
+        return self._intro
+
+    def write_short(self, product, prompt):
+        return self._short
+
+
+def make_product(**kw) -> Product:
+    base = dict(
+        id=1, name="Test", status="publish", price=None, categories=[], stone_types=[],
+        bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[], image_urls=[],
+    )
+    return Product(**{**base, **kw})
+
+
+def gen_with(writer) -> SuggestionGenerator:
+    return SuggestionGenerator(
+        CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer
+    )
+
+
+def test_short_specs_for_bracelet(generator):
+    p = make_product(
+        stone_types=["Tatlı Su İncisi"], metal=["Paslanmaz Çelik"],
+        bracelet_sizes=["17 cm", "18 cm", "20 cm"],
+    )
+    assert generator.build_short_specs(p) == "Tatlı Su İncisi · Paslanmaz Çelik · 17–20 cm"
+
+
+def test_short_specs_for_necklace_uses_necklace_length(generator):
+    p = make_product(
+        stone_types=["Tatlı Su İncisi"], metal=["Paslanmaz Çelik"],
+        necklace_lengths=["40 cm", "45 cm"],
+    )
+    assert generator.build_short_specs(p) == "Tatlı Su İncisi · Paslanmaz Çelik · 40–45 cm"
+
+
+def test_short_specs_skips_missing_metal(generator):
+    p = make_product(stone_types=["Tatlı Su İncisi"], bracelet_sizes=["17 cm", "20 cm"])
+    assert generator.build_short_specs(p) == "Tatlı Su İncisi · 17–20 cm"
+
+
+def test_short_specs_empty_when_nothing_known(generator):
+    assert generator.build_short_specs(make_product()) == ""
+
+
+def test_short_description_is_sentence_with_ending_then_spec_line():
+    g = gen_with(StubWriter(short="Zarif bir tasarım"))
+    p = make_product(stone_types=["Tatlı Su İncisi"], bracelet_sizes=["17 cm", "20 cm"])
+    assert g.generate(p).short_description == "Zarif bir tasarım 🤍\nTatlı Su İncisi · 17–20 cm"
+
+
+def test_short_description_has_no_blank_second_line_without_attributes():
+    draft = gen_with(StubWriter(short="Zarif bir tasarım 🤍")).generate(make_product())
+    assert draft.short_description == "Zarif bir tasarım 🤍"
+
+
+def test_short_sentence_over_120_chars_is_reported():
+    draft = gen_with(StubWriter(short="a" * 119)).generate(make_product())  # 119 + " 🤍" = 121
+    assert draft.short_too_long is True
+
+
+def test_short_sentence_of_exactly_120_chars_is_fine():
+    draft = gen_with(StubWriter(short="a" * 118)).generate(make_product())  # 118 + " 🤍" = 120
+    assert draft.short_too_long is False
+
+
+def test_banned_phrase_in_short_sentence_is_found():
+    draft = gen_with(StubWriter(short="Kusurlu görünebilir")).generate(make_product())
+    assert ("worrying", "kusur") in draft.banned_hits
+
+
+def test_short_prompt_contains_all_rules(generator):
+    prompt = generator.build_short_prompt(make_product(name="Barok İnci Bileklik"))
+    assert "at most 120 characters" in prompt
+    assert "🤍" in prompt
+    assert "gerçek tatlı su incisi" in prompt  # pearl term
+    assert "pearl shape word (barok, amorf, oval, yuvarlak)" in prompt
+    assert "Stone meanings" in prompt
+    assert "clasp type (kilit)" in prompt and "çelik, paslanmaz çelik" in prompt
+
+
+# --- craft phrases / short prompt extras ----------------------------------------------------------
+
+def test_same_product_always_gets_the_same_craft_phrase(generator):
+    p = make_product(id=52508)
+    assert {generator.craft_phrase(p) for _ in range(5)} == {generator.craft_phrase(p)}
+
+
+def test_different_ids_can_get_different_craft_phrases(generator):
+    phrases = {generator.craft_phrase(make_product(id=i)) for i in range(4)}
+    assert len(phrases) == 4
+
+
+def test_craft_phrase_is_picked_by_id_modulo(generator):
+    from eyla.generator import _load_json
+
+    phrases = _load_json(CONFIG_DIR / "description_template.json")["craft_phrases"]
+    assert generator.craft_phrase(make_product(id=len(phrases) + 1)) == phrases[1]
+
+
+def test_chosen_craft_phrase_is_in_the_short_prompt(generator):
+    p = make_product(id=3)
+    prompt = generator.build_short_prompt(p)
+    assert generator.craft_phrase(p) in prompt
+    assert "naturally" in prompt
+
+
+def test_short_prompt_asks_for_natural_grammatical_sentence_without_intro_words(generator):
+    prompt = generator.build_short_prompt(make_product(), intro="Bu bileklik zariftir.")
+    assert "grammatical" in prompt and "natural" in prompt
+    assert "do not reuse" in prompt.lower()
+    assert "Bu bileklik zariftir." in prompt
+
+
+def test_generate_passes_the_intro_to_the_short_prompt():
+    class Spy(StubWriter):
+        def write_short(self, product, prompt):
+            self.prompt = prompt
+            return super().write_short(product, prompt)
+
+    spy = Spy(intro="Benzersiz bir giriş cümlesi")
+    gen_with(spy).generate(make_product())
+    assert "Benzersiz bir giriş cümlesi" in spy.prompt
+
+
+def test_craft_phrases_are_not_banned(generator):
+    from eyla.generator import _load_json
+
+    for phrase in _load_json(CONFIG_DIR / "description_template.json")["craft_phrases"]:
+        assert generator.find_banned(phrase) == []
+
+
+def test_buyuleyen_is_banned_as_cliche(generator):
+    assert ("cliche", "büyüleyen") in generator.find_banned("Büyüleyen bir tasarım.")

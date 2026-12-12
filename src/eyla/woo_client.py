@@ -14,7 +14,7 @@ class WooError(Exception):
 
 
 class WooClient:
-    """Client for the WooCommerce REST API. Reads via GET; the only write is update_description."""
+    """Client for the WooCommerce REST API. Reads via GET; the only write is update_texts."""
 
     def __init__(self, base_url: str, username: str, app_password: str) -> None:
         self._base_url = base_url.rstrip("/")
@@ -50,12 +50,13 @@ class WooClient:
     def get_product(self, product_id: int) -> Product:
         return Product.from_api(self._get(f"/wp-json/wc/v3/products/{product_id}").json())
 
-    def update_description(self, product_id: int, html: str) -> None:
-        """The only write: PUT /products/<id> with ONLY the description key."""
+    def update_texts(self, product_id: int, description: str, short_description: str) -> None:
+        """The only write: PUT /products/<id> with ONLY description and short_description."""
+        body = {"description": description, "short_description": short_description}
         try:
-            self._http.put(f"/wp-json/wc/v3/products/{product_id}", json={"description": html}).raise_for_status()
+            self._http.put(f"/wp-json/wc/v3/products/{product_id}", json=body).raise_for_status()
         except httpx.HTTPStatusError as e:
-            raise WooError(f"HTTP {e.response.status_code} while writing description") from None
+            raise WooError(f"HTTP {e.response.status_code} while writing texts") from None
         except httpx.RequestError as e:
             raise WooError(f"Connection error: {type(e).__name__}") from None
 

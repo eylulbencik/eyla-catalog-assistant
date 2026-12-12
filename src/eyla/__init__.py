@@ -12,7 +12,7 @@ from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.gemini_writer import GeminiError, GeminiIntroWriter
 from eyla.models import Product
-from eyla.text import fold
+from eyla.text import fold, size_range
 from eyla.woo_client import WooClient, WooError
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -44,22 +44,12 @@ def _missing_fields(product: Product) -> list[str]:
     return [label for label, values, needed in required if needed and not values]
 
 
-def _range(options: list[str]) -> str:
-    """["17 cm", "18 cm", "20 cm"] -> "17–20 cm". Falls back to joining the options."""
-    numbers = [n.replace(",", ".") for o in options for n in re.findall(r"\d+(?:[.,]\d+)?", o)]
-    if not numbers:
-        return ", ".join(options)
-    values = sorted(float(n) for n in numbers)
-    lo, hi = f"{values[0]:g}", f"{values[-1]:g}"
-    return f"{lo} cm" if lo == hi else f"{lo}–{hi} cm"
-
-
 def _size(product: Product) -> str:
     parts = []
     if product.bracelet_sizes:
-        parts.append(f"B: {_range(product.bracelet_sizes)}")
+        parts.append(f"B: {size_range(product.bracelet_sizes)}")
     if product.necklace_lengths:
-        parts.append(f"N: {_range(product.necklace_lengths)}")
+        parts.append(f"N: {size_range(product.necklace_lengths)}")
     return " / ".join(parts) or "-"
 
 
@@ -87,6 +77,9 @@ def _draft(product_id_arg: str) -> None:
 
     console.print(Panel(Text(prompt), title="Prompt"))
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
+    console.print(Panel(Text(draft.short_description), title="Short description"))
+    if draft.short_too_long:
+        console.print("[red]Short description sentence is too long.[/red]")
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
@@ -140,7 +133,7 @@ def _apply(args: list[str]) -> None:
     except (WooError, GeminiError) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
-    if outcome in (Outcome.BANNED, Outcome.BACKUP_FAILED, Outcome.MISMATCH):
+    if outcome in (Outcome.BANNED, Outcome.TOO_LONG, Outcome.BACKUP_FAILED, Outcome.MISMATCH):
         raise SystemExit(1)
 
 
@@ -190,6 +183,7 @@ def main() -> None:
         )
         draft = generator.generate(products[0])
         console.print(Panel(Text(draft.full_text), title=f"Draft: #{products[0].id} {products[0].name}"))
+        console.print(Panel(Text(draft.short_description), title="Short description"))
         hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
         console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 

@@ -6,7 +6,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from eyla.models import Product
-from eyla.text import fold
+from eyla.text import fold, size_range
 
 
 class IntroWriter(Protocol):
@@ -14,12 +14,17 @@ class IntroWriter(Protocol):
 
     def write_intro(self, product: Product, prompt: str) -> str: ...
 
+    def write_short(self, product: Product, prompt: str) -> str: ...
+
 
 class FakeIntroWriter:
     """Stand-in for the LLM: returns a fixed sentence, deliberately without the closing symbol."""
 
     def write_intro(self, product: Product, prompt: str) -> str:
         return "Doğanın her inciye verdiği farklı dokunuşla, günlük kullanıma uygun zarif bir tasarım."
+
+    def write_short(self, product: Product, prompt: str) -> str:
+        return "Gerçek tatlı su incisiyle hazırlanan, günlük şıklığa zarif bir dokunuş."
 
 
 class DescriptionDraft(BaseModel):
@@ -30,6 +35,8 @@ class DescriptionDraft(BaseModel):
     intro: str
     specs: list[str]
     full_text: str
+    short_description: str
+    short_too_long: bool
     banned_hits: list[tuple[str, str]]
 
 
@@ -49,6 +56,18 @@ class SuggestionGenerator:
         self._banned = banned
         self._intro_writer = intro_writer
 
+    def _stone_meaning_lines(self) -> list[str]:
+        meanings = self._template["stone_meanings"]
+        lines = [f"- {stone}: {meaning}" for stone, meaning in meanings.items()]
+        return lines or ["- (none; do not mention stone meanings)"]
+
+    def _product_lines(self, product: Product) -> list[str]:
+        lines = ["Product:", f"- name: {product.name}"]
+        for field in self._template["spec_labels"]:
+            if values := getattr(product, field):
+                lines.append(f"- {field}: {', '.join(values)}")
+        return lines
+
     def build_prompt(self, product: Product) -> str:
         """The instruction the LLM will receive: intro rules plus the product's facts."""
         rules = self._template["intro_rules"]
@@ -59,15 +78,46 @@ class SuggestionGenerator:
             *(f"- {key}: {value}" for key, value in rules.items()),
             "",
             "Stone meanings:",
-            *(f"- {stone}: {meaning}" for stone, meaning in self._template["stone_meanings"].items()),
+            *self._stone_meaning_lines(),
+            "",
+            *self._product_lines(product),
         ]
-        if not self._template["stone_meanings"]:
-            lines.append("- (none; do not mention stone meanings)")
-        lines += ["", "Product:", f"- name: {product.name}"]
-        for field in self._template["spec_labels"]:
-            if values := getattr(product, field):
-                lines.append(f"- {field}: {', '.join(values)}")
         return "\n".join(lines)
+
+    def craft_phrase(self, product: Product) -> str:
+        """One craft phrase per product, chosen by id so the same product always gets the same one."""
+        phrases = self._template["craft_phrases"]
+        return phrases[product.id % len(phrases)]
+
+    def build_short_prompt(self, product: Product, intro: str | None = None) -> str:
+        """Prompt for the one-sentence short description (the spec line is added by code)."""
+        short = self._template["short_description"]
+        intro_rules = self._template["intro_rules"]
+        rules = {
+            **short["rules"],
+            **{key: intro_rules[key] for key in short["inherited_intro_rules"]},
+            "craft_phrase": f"Use this phrase naturally in the sentence (inflect it if needed): '{self.craft_phrase(product)}'.",
+        }
+        lines = [
+            "Write the short description of a Turkish product listing for a handmade jewelry piece.",
+            "",
+            "Rules:",
+            *(f"- {key}: {value}" for key, value in rules.items()),
+            "",
+            "Stone meanings:",
+            *self._stone_meaning_lines(),
+            "",
+            *self._product_lines(product),
+        ]
+        if intro:
+            lines += ["", "Intro (do not reuse its words):", intro]
+        return "\n".join(lines)
+
+    def build_short_specs(self, product: Product) -> str:
+        """"<stone> · <metal> · <size range>" from attributes; missing parts are skipped."""
+        sizes = [size_range(o) for o in (product.bracelet_sizes, product.necklace_lengths) if o]
+        parts = [", ".join(product.stone_types), ", ".join(product.metal), " / ".join(sizes)]
+        return " · ".join(part for part in parts if part)
 
     def build_specs(self, product: Product) -> list[str]:
         """One "Label: value1, value2" line per non-empty field, in spec_labels order."""
@@ -77,11 +127,11 @@ class SuggestionGenerator:
             if (values := getattr(product, field))
         ]
 
-    def ensure_ending(self, intro: str) -> str:
-        """Append the required closing symbol if the intro does not already end with it."""
-        symbol = self._template["intro_rules"]["must_end_with"]
-        intro = intro.rstrip()
-        return intro if intro.endswith(symbol) else f"{intro} {symbol}"
+    def ensure_ending(self, text: str, symbol: str | None = None) -> str:
+        """Append the closing symbol (the intro's by default) if the text does not end with it."""
+        symbol = symbol or self._template["intro_rules"]["must_end_with"]
+        text = text.rstrip()
+        return text if text.endswith(symbol) else f"{text} {symbol}"
 
     def find_banned(self, text: str) -> list[tuple[str, str]]:
         """Return (group, phrase) for every banned phrase in the text, ignoring case.
@@ -119,6 +169,18 @@ class SuggestionGenerator:
         }
         ordered = [blocks[section["id"]] for section in self._template["sections"]]
         full_text = "\n\n".join(block for block in ordered if block)
+
+        short_cfg = self._template["short_description"]
+        sentence = self.ensure_ending(
+            self._intro_writer.write_short(product, self.build_short_prompt(product, intro)),
+            short_cfg["must_end_with"],
+        )
+        short_description = "\n".join(line for line in (sentence, self.build_short_specs(product)) if line)
         return DescriptionDraft(
-            intro=intro, specs=specs, full_text=full_text, banned_hits=self.find_banned(full_text)
+            intro=intro,
+            specs=specs,
+            full_text=full_text,
+            short_description=short_description,
+            short_too_long=len(sentence) > short_cfg["max_chars"],
+            banned_hits=self.find_banned(f"{full_text}\n\n{short_description}"),
         )

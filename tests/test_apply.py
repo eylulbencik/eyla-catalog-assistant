@@ -13,11 +13,11 @@ from eyla.woo_client import WooClient
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
 
-def make_product(description: str) -> Product:
+def make_product(description: str, short_description: str = "old short") -> Product:
     return Product(
         id=7, name="Test", status="publish", price=None, categories=[], stone_types=[],
         bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[],
-        image_urls=[], description=description,
+        image_urls=[], description=description, short_description=short_description,
     )
 
 
@@ -27,16 +27,18 @@ class FakeClient:
     def __init__(self, events: list, stored: str = "<p>old</p>", normalize=None) -> None:
         self.events = events
         self.stored = stored
-        self.writes: list[tuple[int, str]] = []
+        self.stored_short = "old short"
+        self.writes: list[tuple[int, str, str]] = []
         self._normalize = normalize or (lambda s: s)
 
     def get_product(self, product_id: int) -> Product:
-        return make_product(self.stored)
+        return make_product(self.stored, self.stored_short)
 
-    def update_description(self, product_id: int, html: str) -> None:
+    def update_texts(self, product_id: int, description: str, short_description: str) -> None:
         self.events.append("write")
-        self.writes.append((product_id, html))
-        self.stored = self._normalize(html)
+        self.writes.append((product_id, description, short_description))
+        self.stored = self._normalize(description)
+        self.stored_short = self._normalize(short_description)
 
 
 class RecordingStore:
@@ -55,6 +57,22 @@ class RecordingStore:
 class BannedWriter:
     def write_intro(self, product, prompt):
         return "Bu taş kusurlu görünebilir."
+
+    def write_short(self, product, prompt):
+        return FakeIntroWriter().write_short(product, prompt)
+
+
+class BannedShortWriter:
+    def write_intro(self, product, prompt):
+        return FakeIntroWriter().write_intro(product, prompt)
+
+    def write_short(self, product, prompt):
+        return "Kusurlu görünebilir"
+
+
+class LongShortWriter(BannedShortWriter):
+    def write_short(self, product, prompt):
+        return "a" * 130
 
 
 def generator(writer=None) -> SuggestionGenerator:
@@ -104,6 +122,7 @@ def test_backup_happens_before_write():
     assert outcome is Outcome.WRITTEN
     assert events == ["backup", "write"]
     assert store.saved[0][1]["description"] == "<p>old</p>"
+    assert store.saved[0][1]["short_description"] == "old short"
 
 
 def test_failed_backup_blocks_write():
@@ -133,7 +152,9 @@ def test_to_html_escapes_and_keeps_paragraphs():
     assert to_html("a & b\nc\n\nd") == "<p>a &amp; b<br>c</p>\n<p>d</p>"
 
 
-def test_woo_client_sends_only_description_key():
+def test_woo_client_sends_only_the_two_text_keys():
+    import json
+
     import httpx
 
     seen: list[httpx.Request] = []
@@ -144,12 +165,11 @@ def test_woo_client_sends_only_description_key():
 
     client = WooClient("https://shop.example", "u", "p")
     client._http = httpx.Client(base_url="https://shop.example", transport=httpx.MockTransport(handler))
-    client.update_description(7, "<p>x</p>")
+    client.update_texts(7, "<p>x</p>", "<p>y</p>")
     assert len(seen) == 1
     assert seen[0].method == "PUT"
     assert seen[0].url.path == "/wp-json/wc/v3/products/7"
-    import json
-    assert json.loads(seen[0].content) == {"description": "<p>x</p>"}
+    assert json.loads(seen[0].content) == {"description": "<p>x</p>", "short_description": "<p>y</p>"}
 
 
 def test_normalize_ignores_newlines_between_paragraphs_and_trailing_newline():
@@ -188,3 +208,48 @@ def test_real_mismatch_prints_a_diff():
     )
     assert outcome is Outcome.MISMATCH
     assert "sent (normalized)" in buf.getvalue() and "KARGODA" in buf.getvalue()
+
+
+def test_banned_hit_in_short_description_blocks_write():
+    events: list = []
+    client, store = FakeClient(events), RecordingStore(events)
+    outcome, asked = run(client, store, writer=BannedShortWriter())
+    assert outcome is Outcome.BANNED
+    assert client.writes == [] and store.saved == [] and asked == []
+
+
+def test_short_description_over_120_chars_blocks_write():
+    events: list = []
+    client, store = FakeClient(events), RecordingStore(events)
+    outcome, asked = run(client, store, writer=LongShortWriter())
+    assert outcome is Outcome.TOO_LONG
+    assert client.writes == [] and store.saved == [] and asked == []
+
+
+def test_both_texts_are_written_and_backed_up():
+    events: list = []
+    client, store = FakeClient(events), RecordingStore(events)
+    run(client, store)
+    _, description, short = client.writes[0]
+    assert description.startswith("<p>") and short.startswith("<p>") and short.endswith("</p>")
+    assert "🤍" in short
+
+
+def test_short_description_mismatch_is_reported():
+    events: list = []
+    client = FakeClient(events)
+    client.update_texts = lambda pid, d, s: (client.events.append("write"), setattr(client, "stored", d))
+    outcome, _ = run(client, RecordingStore(events))
+    assert outcome is Outcome.MISMATCH  # stored short description is still "old short"
+
+
+def test_preview_shows_old_and_new_short_description():
+    import io
+
+    buf = io.StringIO()
+    apply_description(
+        FakeClient([]), generator(), RecordingStore([]), 7,
+        write=False, ask=lambda _: "n", console=Console(file=buf, width=200),
+    )
+    out = buf.getvalue()
+    assert "old short" in out and "🤍" in out
