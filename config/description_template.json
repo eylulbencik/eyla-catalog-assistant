@@ -3,8 +3,8 @@
     {"id": "intro", "source": "llm"},
     {"id": "specs", "source": "attributes"},
     {"id": "care", "source": "fixed"},
-    {"id": "packaging", "source": "fixed"},
     {"id": "styling_tip", "source": "fixed"},
+    {"id": "packaging", "source": "fixed"},
     {"id": "shipping", "source": "fixed"}
   ],
   "intro_rules": {
