@@ -7,6 +7,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from eyla.apply import Outcome, apply_description
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.gemini_writer import GeminiError, GeminiIntroWriter
@@ -111,8 +112,43 @@ def _backup(product_id_arg: str) -> None:
     console.print(f"Saved {len(fields)} fields for #{product.id} {product.name} to {BACKUP_DB}", highlight=False)
 
 
+def _apply(args: list[str]) -> None:
+    """Preview a generated description; with --write and a typed "y", back up and write it."""
+    console = Console()
+    write = "--write" in args
+    ids = [a for a in args if a != "--write"]
+    if len(ids) != 1:
+        console.print("[red]Usage:[/red] eyla apply <product_id> [--write]")
+        raise SystemExit(2)
+    try:
+        product_id = int(ids[0])
+    except ValueError:
+        console.print(f"[red]Error:[/red] product id must be a number, got {ids[0]!r}")
+        raise SystemExit(2) from None
+    try:
+        with WooClient.from_env() as client:
+            generator = SuggestionGenerator(
+                CONFIG_DIR / "description_template.json",
+                CONFIG_DIR / "banned_phrases.json",
+                GeminiIntroWriter.from_env(),
+            )
+            BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
+            outcome = apply_description(
+                client, generator, BackupStore(BACKUP_DB), product_id,
+                write=write, ask=input, console=console,
+            )
+    except (WooError, GeminiError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+    if outcome in (Outcome.BANNED, Outcome.BACKUP_FAILED, Outcome.MISMATCH):
+        raise SystemExit(1)
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if args and args[0] == "apply":
+        _apply(args[1:])
+        return
     if args and args[0] == "draft":
         if len(args) != 2:
             Console().print("[red]Usage:[/red] eyla draft <product_id>")
