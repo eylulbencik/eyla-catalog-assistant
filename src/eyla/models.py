@@ -32,6 +32,9 @@ class Product(BaseModel):
     clasp_types: list[str]
     extension_chain: list[str]
     image_urls: list[str]
+    description: str = ""
+    short_description: str = ""
+    tags: list[str] = []
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Self:
@@ -51,4 +54,7 @@ class Product(BaseModel):
             clasp_types=_attribute_options(attributes, "kilit-turu"),
             extension_chain=_attribute_options(attributes, "uzatma-zinciri"),
             image_urls=[img["src"] for img in data.get("images", [])],
+            description=data.get("description") or "",
+            short_description=data.get("short_description") or "",
+            tags=[t["name"] for t in data.get("tags", [])],
         )

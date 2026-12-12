@@ -7,13 +7,16 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.gemini_writer import GeminiError, GeminiIntroWriter
 from eyla.models import Product
 from eyla.text import fold
 from eyla.woo_client import WooClient, WooError
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+PROJECT_DIR = Path(__file__).resolve().parents[2]
+CONFIG_DIR = PROJECT_DIR / "config"
+BACKUP_DB = PROJECT_DIR / "data" / "backups.sqlite"
 
 # Category names come from the store, so these keywords are in Turkish.
 BRACELET_KEYWORD = "bileklik"
@@ -87,6 +90,27 @@ def _draft(product_id_arg: str) -> None:
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
 
+def _backup(product_id_arg: str) -> None:
+    """Save a product's text fields to the local backup database. Read-only towards WooCommerce."""
+    console = Console()
+    try:
+        product_id = int(product_id_arg)
+    except ValueError:
+        console.print(f"[red]Error:[/red] product id must be a number, got {product_id_arg!r}")
+        raise SystemExit(2) from None
+    try:
+        with WooClient.from_env() as client:
+            product = client.get_product(product_id)
+    except WooError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+
+    BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
+    fields = backup_fields(product)
+    BackupStore(BACKUP_DB).save(product.id, fields)
+    console.print(f"Saved {len(fields)} fields for #{product.id} {product.name} to {BACKUP_DB}", highlight=False)
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args and args[0] == "draft":
@@ -94,6 +118,12 @@ def main() -> None:
             Console().print("[red]Usage:[/red] eyla draft <product_id>")
             raise SystemExit(2)
         _draft(args[1])
+        return
+    if args and args[0] == "backup":
+        if len(args) != 2:
+            Console().print("[red]Usage:[/red] eyla backup <product_id>")
+            raise SystemExit(2)
+        _backup(args[1])
         return
     console = Console()
     try:
