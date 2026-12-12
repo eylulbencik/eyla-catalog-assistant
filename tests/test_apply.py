@@ -253,3 +253,15 @@ def test_preview_shows_old_and_new_short_description():
     )
     out = buf.getvalue()
     assert "old short" in out and "🐚" in out
+
+
+def test_preview_names_the_provider_that_wrote_the_draft():
+    import io
+
+    buf = io.StringIO()
+    apply_description(
+        FakeClient([]), generator(), RecordingStore([]), 7,
+        write=False, ask=lambda _: "n", console=Console(file=buf, width=200),
+        source_label=lambda: "groq",
+    )
+    assert "Written by: groq" in buf.getvalue()

@@ -10,8 +10,11 @@ from rich.text import Text
 from eyla.apply import Outcome, apply_description
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
-from eyla.gemini_writer import GeminiError, GeminiIntroWriter
+from eyla.fallback import FallbackWriter, build_fallback_writer
+from eyla.gemini_writer import GeminiIntroWriter
+from eyla.groq_writer import GroqIntroWriter
 from eyla.models import Product
+from eyla.retry import WriterError
 from eyla.text import fold, size_range
 from eyla.woo_client import WooClient, WooError
 
@@ -53,6 +56,14 @@ def _size(product: Product) -> str:
     return " / ".join(parts) or "-"
 
 
+def _build_writer(console: Console) -> FallbackWriter:
+    """Gemini first, Groq as fallback; a provider without a key is skipped with a warning."""
+    return build_fallback_writer(
+        [("gemini", GeminiIntroWriter.from_env), ("groq", GroqIntroWriter.from_env)],
+        lambda message: console.print(f"[yellow]Warning:[/yellow] {message}", highlight=False),
+    )
+
+
 def _draft(product_id_arg: str) -> None:
     """Print an LLM-written draft for one product. Read-only: nothing is written to WooCommerce."""
     console = Console()
@@ -64,17 +75,17 @@ def _draft(product_id_arg: str) -> None:
     try:
         with WooClient.from_env() as client:
             product = client.get_product(product_id)
+        writer = _build_writer(console)
         generator = SuggestionGenerator(
-            CONFIG_DIR / "description_template.json",
-            CONFIG_DIR / "banned_phrases.json",
-            GeminiIntroWriter.from_env(),
+            CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer
         )
         prompt = generator.build_prompt(product)
         draft = generator.generate(product)
-    except (WooError, GeminiError) as e:
+    except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
 
+    console.print(f"[bold]Written by:[/bold] {writer.summary}", highlight=False)
     console.print(Panel(Text(prompt), title="Prompt"))
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
     console.print(Panel(Text(draft.short_description), title="Short description"))
@@ -120,17 +131,16 @@ def _apply(args: list[str]) -> None:
         raise SystemExit(2) from None
     try:
         with WooClient.from_env() as client:
+            writer = _build_writer(console)
             generator = SuggestionGenerator(
-                CONFIG_DIR / "description_template.json",
-                CONFIG_DIR / "banned_phrases.json",
-                GeminiIntroWriter.from_env(),
+                CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer
             )
             BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
             outcome = apply_description(
                 client, generator, BackupStore(BACKUP_DB), product_id,
-                write=write, ask=input, console=console,
+                write=write, ask=input, console=console, source_label=lambda: writer.summary,
             )
-    except (WooError, GeminiError) as e:
+    except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
     if outcome in (Outcome.BANNED, Outcome.TOO_LONG, Outcome.BACKUP_FAILED, Outcome.MISMATCH):

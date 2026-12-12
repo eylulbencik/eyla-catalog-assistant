@@ -1,23 +1,31 @@
 import os
+import time
+from collections.abc import Callable
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors
 
 from eyla.models import Product
+from eyla.retry import RETRIES, TRANSIENT_STATUS, TransientError, WriterError, with_retry
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 
 
-class GeminiError(Exception):
+class GeminiError(WriterError):
     """A clear, readable error raised while using the Gemini API."""
 
 
 class GeminiIntroWriter:
     """IntroWriter backed by the Gemini API. Only sends the prompt; never touches the store."""
 
-    def __init__(self, api_key: str, model: str = DEFAULT_MODEL) -> None:
+    name = "gemini"
+
+    def __init__(
+        self, api_key: str, model: str = DEFAULT_MODEL, sleep: Callable[[float], None] = time.sleep
+    ) -> None:
         self._model = model
+        self._sleep = sleep
         self._client = genai.Client(api_key=api_key)
 
     def __repr__(self) -> str:  # no API key
@@ -42,8 +50,16 @@ class GeminiIntroWriter:
 
     def _complete(self, prompt: str) -> str:
         try:
+            return with_retry(lambda: self._call(prompt), sleep=self._sleep)
+        except TransientError as e:
+            raise GeminiError(f"{e} (gave up after {RETRIES} retries)") from None
+
+    def _call(self, prompt: str) -> str:
+        try:
             response = self._client.models.generate_content(model=self._model, contents=prompt)
         except errors.APIError as e:
+            if e.code in TRANSIENT_STATUS:
+                raise TransientError(f"HTTP {e.code}") from None
             raise GeminiError(f"Gemini API error (HTTP {e.code})") from None
         text = (response.text or "").strip()
         if not text:

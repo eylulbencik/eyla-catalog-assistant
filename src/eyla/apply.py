@@ -62,6 +62,7 @@ def apply_description(
     write: bool,
     ask: Callable[[str], str],
     console: Console,
+    source_label: Callable[[], str] = lambda: "",
 ) -> Outcome:
     """Preview a generated description and, only when approved, write it to the store.
 
@@ -82,6 +83,8 @@ def apply_description(
         table.add_row(Text(old[field] or "(empty)"), Text(new[field]))
         console.print(table)
 
+    if label := source_label():
+        console.print(f"[bold]Written by:[/bold] {label}", highlight=False)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
     if draft.banned_hits:

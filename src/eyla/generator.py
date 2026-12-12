@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,6 +26,9 @@ class FakeIntroWriter:
 
     def write_short(self, product: Product, prompt: str) -> str:
         return "Gerçek tatlı su incisiyle hazırlanan, günlük şıklığa zarif bir dokunuş."
+
+
+MAX_REGENERATIONS = 3
 
 
 class DescriptionDraft(BaseModel):
@@ -68,7 +72,35 @@ class SuggestionGenerator:
                 lines.append(f"- {field}: {', '.join(values)}")
         return lines
 
-    def build_prompt(self, product: Product) -> str:
+    def _banned_lines(self, avoid: list[str] | None) -> list[str]:
+        phrases = [phrase for group in self._banned.values() for phrase in group]
+        lines = [
+            "",
+            "Do not use any of these words or phrases (or words that start with them): "
+            + ", ".join(phrases),
+        ]
+        if avoid:
+            lines.append(
+                f"Your previous attempt used banned phrases ({', '.join(avoid)}). Rewrite it without them."
+            )
+        return lines
+
+    def _write_checked(self, write: Callable[[list[str]], str]) -> str:
+        """Call the writer; if the text has banned hits, regenerate up to MAX_REGENERATIONS times.
+
+        Returns the last text even if it is still not clean, so the draft reports the hits.
+        """
+        avoid: list[str] = []
+        text = ""
+        for _ in range(1 + MAX_REGENERATIONS):
+            text = write(avoid)
+            hits = self.find_banned(text)
+            if not hits:
+                break
+            avoid = sorted({phrase for _, phrase in hits})
+        return text
+
+    def build_prompt(self, product: Product, avoid: list[str] | None = None) -> str:
         """The instruction the LLM will receive: intro rules plus the product's facts."""
         rules = self._template["intro_rules"]
         lines = [
@@ -79,6 +111,7 @@ class SuggestionGenerator:
             "",
             "Stone meanings:",
             *self._stone_meaning_lines(),
+            *self._banned_lines(avoid),
             "",
             *self._product_lines(product),
         ]
@@ -89,7 +122,9 @@ class SuggestionGenerator:
         phrases = self._template["craft_phrases"]
         return phrases[product.id % len(phrases)]
 
-    def build_short_prompt(self, product: Product, intro: str | None = None) -> str:
+    def build_short_prompt(
+        self, product: Product, intro: str | None = None, avoid: list[str] | None = None
+    ) -> str:
         """Prompt for the one-sentence short description (the spec line is added by code)."""
         short = self._template["short_description"]
         intro_rules = self._template["intro_rules"]
@@ -106,6 +141,7 @@ class SuggestionGenerator:
             "",
             "Stone meanings:",
             *self._stone_meaning_lines(),
+            *self._banned_lines(avoid),
             "",
             *self._product_lines(product),
         ]
@@ -156,7 +192,11 @@ class SuggestionGenerator:
         return False
 
     def generate(self, product: Product) -> DescriptionDraft:
-        intro = self.ensure_ending(self._intro_writer.write_intro(product, self.build_prompt(product)))
+        intro = self.ensure_ending(
+            self._write_checked(
+                lambda avoid: self._intro_writer.write_intro(product, self.build_prompt(product, avoid))
+            )
+        )
         specs = self.build_specs(product)
         fixed = self._template["fixed_text"]
         blocks = {
@@ -172,7 +212,11 @@ class SuggestionGenerator:
 
         short_cfg = self._template["short_description"]
         sentence = self.ensure_ending(
-            self._intro_writer.write_short(product, self.build_short_prompt(product, intro)),
+            self._write_checked(
+                lambda avoid: self._intro_writer.write_short(
+                    product, self.build_short_prompt(product, intro, avoid)
+                )
+            ),
             short_cfg["must_end_with"],
         )
         short_description = "\n".join(line for line in (sentence, self.build_short_specs(product)) if line)

@@ -217,3 +217,64 @@ def test_craft_phrases_are_not_banned(generator):
 
 def test_buyuleyen_is_banned_as_cliche(generator):
     assert ("cliche", "büyüleyen") in generator.find_banned("Büyüleyen bir tasarım.")
+
+
+# --- banned phrases in the prompt and regeneration -----------------------------------------------
+
+class ScriptedWriter:
+    """Returns the scripted texts in order (the last one repeats) and records the prompts."""
+
+    def __init__(self, intros=(), shorts=()):
+        self.intros, self.shorts = list(intros), list(shorts)
+        self.intro_prompts: list[str] = []
+        self.short_prompts: list[str] = []
+
+    def write_intro(self, product, prompt):
+        self.intro_prompts.append(prompt)
+        return self.intros.pop(0) if len(self.intros) > 1 else self.intros[0]
+
+    def write_short(self, product, prompt):
+        self.short_prompts.append(prompt)
+        return self.shorts.pop(0) if len(self.shorts) > 1 else self.shorts[0]
+
+
+def test_prompts_list_the_banned_phrases(generator):
+    for prompt in (generator.build_prompt(make_product()), generator.build_short_prompt(make_product())):
+        assert "Do not use" in prompt
+        assert "büyüleyen" in prompt and "kusur" in prompt and "iade" in prompt
+        assert "kusursuz" not in prompt.split("Do not use")[1].split("\n")[0]  # allowed words are not listed
+
+
+def test_banned_intro_is_regenerated_until_clean():
+    writer = ScriptedWriter(intros=["Kusurlu bir parça", "Zarif bir parça"], shorts=["Zarif"])
+    draft = gen_with(writer).generate(make_product())
+    assert len(writer.intro_prompts) == 2
+    assert draft.intro.startswith("Zarif bir parça")
+    assert draft.banned_hits == []
+
+
+def test_regeneration_prompt_names_the_phrase_to_avoid():
+    writer = ScriptedWriter(intros=["Kusurlu bir parça", "Zarif bir parça"], shorts=["Zarif"])
+    gen_with(writer).generate(make_product())
+    assert "kusur" in writer.intro_prompts[1].split("previous attempt")[1]
+    assert "previous attempt" not in writer.intro_prompts[0]
+
+
+def test_banned_short_sentence_is_regenerated_too():
+    writer = ScriptedWriter(intros=["Zarif"], shorts=["Hatalı olabilir", "Zarif bir dokunuş"])
+    draft = gen_with(writer).generate(make_product())
+    assert len(writer.short_prompts) == 2
+    assert draft.banned_hits == []
+
+
+def test_still_banned_after_three_regenerations_is_reported_not_hidden():
+    writer = ScriptedWriter(intros=["Kusurlu bir parça"], shorts=["Zarif"])
+    draft = gen_with(writer).generate(make_product())
+    assert len(writer.intro_prompts) == 4  # first try + 3 regenerations
+    assert ("worrying", "kusur") in draft.banned_hits
+
+
+def test_clean_text_is_not_regenerated():
+    writer = ScriptedWriter(intros=["Zarif"], shorts=["Zarif"])
+    gen_with(writer).generate(make_product())
+    assert len(writer.intro_prompts) == 1 and len(writer.short_prompts) == 1
