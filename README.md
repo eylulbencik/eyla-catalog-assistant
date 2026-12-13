@@ -22,6 +22,14 @@ uv run eyla
 uv run pytest
 ```
 
+## Automation
+`.github/workflows/autofill.yml` runs `eyla autofill --limit 5` every 30 minutes (GitHub only runs schedules from the default branch). It runs the tests first and stops if they fail. Scheduled runs use `--write`. A manual run (Actions → Autofill → Run workflow) is a dry run unless the `write` box is ticked. Runs never overlap and are cut off after 10 minutes.
+
+- **Draft-only rule:** autofill only touches products with status `draft` whose description and short description are both empty. Published products and products with any existing text are never changed. It also skips products with missing required attributes or banned phrases in the generated text, and re-checks a product right before writing in case it was edited meanwhile.
+- **`_eyla_generated` marker:** every written product gets this meta key, a JSON value with the two texts, `provider`, `model` and `generated_at` (UTC). A product with the marker is never filled again, even if its text is later emptied. To let autofill redo a product, delete the meta key in WordPress.
+- **Secrets:** set `WC_BASE_URL`, `WP_USERNAME`, `WP_APP_PASSWORD`, `GEMINI_API_KEY` and `GROQ_API_KEY` as repository secrets.
+- **Locally:** `uv run eyla autofill` is a dry run; add `--write` to write, `--limit N` to cap how many products are written and `--id N` to target one product.
+
 ## Roadmap (all planned, none implemented yet)
 - Real LLM intro writer
 - SQLite backup of old values

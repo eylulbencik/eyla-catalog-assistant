@@ -1,0 +1,53 @@
+name: Autofill
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      write:
+        description: "Write to the store (unchecked = dry run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two runs never overlap; a new run waits for the running one instead of cancelling it.
+concurrency:
+  group: eyla-autofill
+  cancel-in-progress: false
+
+jobs:
+  autofill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - run: uv sync --frozen
+
+      - name: Run tests
+        run: uv run pytest -q
+
+      - name: Autofill drafts
+        env:
+          WC_BASE_URL: ${{ secrets.WC_BASE_URL }}
+          WP_USERNAME: ${{ secrets.WP_USERNAME }}
+          WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          # Passed through env, never interpolated into the script.
+          EVENT_NAME: ${{ github.event_name }}
+          WRITE_INPUT: ${{ inputs.write }}
+        run: |
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$WRITE_INPUT" = "true" ]; then
+            mode="--write"
+          else
+            mode="--dry-run"
+          fi
+          uv run eyla autofill "$mode" --limit 5
