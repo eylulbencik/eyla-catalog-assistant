@@ -9,6 +9,7 @@ from rich.text import Text
 from eyla.generator import SuggestionGenerator
 from eyla.models import Product
 from eyla.retry import NETWORK_ERRORS, WriterError
+from eyla.short_description import UnsupportedProduct
 
 
 @dataclass
@@ -36,7 +37,7 @@ def compare_models(
         start = clock()
         try:
             draft = generator_for(model).generate(product)
-        except WriterError as e:
+        except (WriterError, UnsupportedProduct) as e:
             results.append(ModelResult(model, seconds=clock() - start, error=str(e)))
         except NETWORK_ERRORS:
             results.append(ModelResult(model, seconds=clock() - start, error="network error"))

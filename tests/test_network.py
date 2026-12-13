@@ -93,5 +93,5 @@ def test_groq_connection_error_is_retried_and_ends_as_a_writer_error():
 
     writer._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     with pytest.raises(GroqError, match="network error"):
-        writer.write_short(None, "p")
+        writer.write_intro(None, "p")
     assert sleeps == [1, 2, 4]

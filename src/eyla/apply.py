@@ -12,6 +12,7 @@ from rich.text import Text
 from eyla.backup import backup_fields
 from eyla.generator import SuggestionGenerator
 from eyla.models import Product
+from eyla.short_description import UnsupportedProduct
 
 CONFIRM_PROMPT = "Write to the store? [y/N] "
 
@@ -19,7 +20,7 @@ CONFIRM_PROMPT = "Write to the store? [y/N] "
 class Outcome(Enum):
     DRY_RUN = "dry_run"
     BANNED = "banned"
-    TOO_LONG = "too_long"
+    UNSUPPORTED = "unsupported"
     DECLINED = "declined"
     BACKUP_FAILED = "backup_failed"
     WRITTEN = "written"
@@ -69,7 +70,11 @@ def apply_description(
     Order is fixed: preview -> banned check -> (dry run stops) -> confirm -> backup -> write -> verify.
     """
     product = client.get_product(product_id)
-    draft = generator.generate(product)
+    try:
+        draft = generator.generate(product)
+    except UnsupportedProduct as e:
+        console.print(f"[red]Refusing to write: unsupported product: {e}[/red]", highlight=False)
+        return Outcome.UNSUPPORTED
     new = {
         "description": to_html(draft.full_text),
         "short_description": to_html(draft.short_description),
@@ -89,9 +94,6 @@ def apply_description(
     if draft.banned_hits:
         console.print("[red]Refusing to write: banned phrases found.[/red]")
         return Outcome.BANNED
-    if draft.short_too_long:
-        console.print("[red]Refusing to write: short description sentence is too long.[/red]")
-        return Outcome.TOO_LONG
 
     if not write:
         console.print("Dry run: nothing written. Use --write to apply.")

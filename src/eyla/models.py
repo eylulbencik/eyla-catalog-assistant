@@ -27,6 +27,8 @@ class Product(BaseModel):
     stone_types: list[str]
     metal: list[str] = []
     pearl_size: list[str] = []
+    pearl_shape: list[str] = []
+    stone_size: list[str] = []
     bracelet_sizes: list[str]
     necklace_lengths: list[str]
     clasp_types: list[str]
@@ -36,6 +38,7 @@ class Product(BaseModel):
     short_description: str = ""
     tags: list[str] = []
     meta_keys: list[str] = []
+    eyla_generated: str | None = None  # raw value of the "_eyla_generated" meta, if any
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Self:
@@ -50,6 +53,8 @@ class Product(BaseModel):
             stone_types=_attribute_options(attributes, "tas-turu"),
             metal=_attribute_options(attributes, "metal"),
             pearl_size=_attribute_options(attributes, "inci-boyutu"),
+            pearl_shape=_attribute_options(attributes, "inci-formu"),
+            stone_size=_attribute_options(attributes, "tas-boyutu"),
             bracelet_sizes=_attribute_options(attributes, "bileklik-olcusu"),
             necklace_lengths=_attribute_options(attributes, "kolye-boyu"),
             clasp_types=_attribute_options(attributes, "kilit-turu"),
@@ -59,4 +64,8 @@ class Product(BaseModel):
             short_description=data.get("short_description") or "",
             tags=[t["name"] for t in data.get("tags", [])],
             meta_keys=[m["key"] for m in data.get("meta_data", []) if "key" in m],
+            eyla_generated=next(
+                (str(m.get("value", "")) for m in data.get("meta_data", []) if m.get("key") == "_eyla_generated"),
+                None,
+            ),
         )

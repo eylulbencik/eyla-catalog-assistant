@@ -20,10 +20,10 @@ FIXED_NOW = datetime(2026, 12, 13, 9, 30, 5, tzinfo=UTC)
 
 def make_product(pid=1, status="draft", description="", short="", meta_keys=(), **kw) -> Product:
     return Product(
-        id=pid, name=f"Product {pid}", status=status, price=None, categories=[],
-        bracelet_sizes=[], necklace_lengths=[], image_urls=[],
+        id=pid, name=f"Product {pid}", status=status, price=None, categories=["Bileklik"],
+        necklace_lengths=[], image_urls=[],
         description=description, short_description=short, meta_keys=list(meta_keys),
-        **{"stone_types": [], "clasp_types": [], "extension_chain": [], **kw},
+        **{"bracelet_sizes": ["17 cm"], "stone_types": ["Tatlı Su İncisi"], "clasp_types": [], "extension_chain": [], **kw},
     )
 
 
@@ -239,7 +239,7 @@ class _Ctx(FakeClient):
 
 @pytest.fixture
 def cli_client(monkeypatch):
-    full = dict(stone_types=["Ametist"], metal=["Çelik"], clasp_types=["Kanca"], extension_chain=["Var"])
+    full = dict(stone_types=["Ametist"], stone_size=["8 mm"], metal=["Çelik"], clasp_types=["Kanca"], extension_chain=["Var"])
     client = _Ctx([make_product(1, **full), make_product(2, **full)])
     monkeypatch.setattr(eyla, "WooClient", type("Woo", (), {"from_env": classmethod(lambda cls: client)}))
     monkeypatch.setattr(eyla, "_build_generator", lambda console, provider: generator())
@@ -322,3 +322,18 @@ def test_cli_rejects_bad_id(cli_client):
     with pytest.raises(SystemExit) as exit_info:
         eyla._autofill(["--id", "abc"])
     assert exit_info.value.code == 2
+
+
+def test_unsupported_material_is_skipped_with_a_reason_and_no_llm_call():
+    class CountingWriter(NamedWriter):
+        calls = 0
+
+        def write_intro(self, product, prompt):
+            type(self).calls += 1
+            return super().write_intro(product, prompt)
+
+    client = FakeClient([make_product(1, stone_types=["Opal"])])
+    result, log = run(client, writer=CountingWriter())
+    assert client.writes == [] and CountingWriter.calls == 0
+    assert result.skipped["unsupported product"] == 1 and result.errors == 0
+    assert 'unknown material "Opal"' in log

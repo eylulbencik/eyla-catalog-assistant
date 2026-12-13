@@ -15,7 +15,7 @@ CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
 def make_product(description: str, short_description: str = "old short") -> Product:
     return Product(
-        id=7, name="Test", status="publish", price=None, categories=[], stone_types=[],
+        id=7, name="Test", status="publish", price=None, categories=["Bileklik"], stone_types=["Tatlı Su İncisi"],
         bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[],
         image_urls=[], description=description, short_description=short_description,
     )
@@ -57,22 +57,6 @@ class RecordingStore:
 class BannedWriter:
     def write_intro(self, product, prompt):
         return "Bu taş kusurlu görünebilir."
-
-    def write_short(self, product, prompt):
-        return FakeIntroWriter().write_short(product, prompt)
-
-
-class BannedShortWriter:
-    def write_intro(self, product, prompt):
-        return FakeIntroWriter().write_intro(product, prompt)
-
-    def write_short(self, product, prompt):
-        return "kusurlu bir görünüm"
-
-
-class LongShortWriter(BannedShortWriter):
-    def write_short(self, product, prompt):
-        return "a" * 130
 
 
 def generator(writer=None) -> SuggestionGenerator:
@@ -210,44 +194,13 @@ def test_real_mismatch_prints_a_diff():
     assert "sent (normalized)" in buf.getvalue() and "KARGODA" in buf.getvalue()
 
 
-def test_banned_hit_in_short_description_blocks_write():
+def test_unsupported_product_is_refused_before_anything_is_written():
     events: list = []
     client, store = FakeClient(events), RecordingStore(events)
-    outcome, asked = run(client, store, writer=BannedShortWriter())
-    assert outcome is Outcome.BANNED
+    client.get_product = lambda product_id: make_product("<p>old</p>").model_copy(update={"stone_types": ["Opal"]})
+    outcome, asked = run(client, store)
+    assert outcome is Outcome.UNSUPPORTED
     assert client.writes == [] and store.saved == [] and asked == []
-
-
-def test_short_sentence_over_the_limit_blocks_write(tmp_path):
-    import json
-
-    from eyla.generator import _load_json
-
-    template = _load_json(CONFIG_DIR / "description_template.json")
-    template["short_description"]["max_chars"] = 20
-    path = tmp_path / "template.json"
-    path.write_text(json.dumps(template, ensure_ascii=False), encoding="utf-8")
-    short_generator = SuggestionGenerator(path, CONFIG_DIR / "banned_phrases.json", FakeIntroWriter())
-
-    events: list = []
-    client, store = FakeClient(events), RecordingStore(events)
-    asked: list[str] = []
-    outcome = apply_description(
-        client, short_generator, store, 7,
-        write=True, ask=lambda p: asked.append(p) or "y", console=Console(file=open("/dev/null", "w")),
-    )
-    assert outcome is Outcome.TOO_LONG
-    assert client.writes == [] and store.saved == [] and asked == []
-
-
-def test_rejected_short_part_stops_before_anything_is_written():
-    from eyla.generator import RejectedOutput
-
-    events: list = []
-    client, store = FakeClient(events), RecordingStore(events)
-    with pytest.raises(RejectedOutput):
-        run(client, store, writer=LongShortWriter())
-    assert client.writes == [] and store.saved == []
 
 
 def test_both_texts_are_written_and_backed_up():

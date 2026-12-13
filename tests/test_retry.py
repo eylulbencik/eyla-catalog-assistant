@@ -103,7 +103,7 @@ def test_gemini_retries_transient_http_codes(code):
 
 def test_gemini_retries_timeouts():
     writer, calls, _ = gemini_with(httpx.ReadTimeout("slow"), "hello")
-    assert writer.write_short(None, "p") == "hello"
+    assert writer.write_intro(None, "p") == "hello"
     assert len(calls) == 2
 
 
@@ -135,7 +135,7 @@ def test_groq_retries_transient_http_codes(cls, code):
 
 def test_groq_retries_timeouts():
     writer, calls, _ = groq_with(groq.APITimeoutError(request=REQ), "hello")
-    assert writer.write_short(None, "p") == "hello"
+    assert writer.write_intro(None, "p") == "hello"
     assert len(calls) == 2
 
 

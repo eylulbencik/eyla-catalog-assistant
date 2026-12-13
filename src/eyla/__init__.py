@@ -1,3 +1,5 @@
+import csv
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,12 +13,14 @@ from eyla.apply import Outcome, apply_description
 from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
+from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, ProductEdit, Summary, analyze_product, csv_row, normalize, summarize, summarize_by_provider, word_diff
 from eyla.compare import compare_models, render_comparison
 from eyla.fallback import FallbackGenerator, build_providers
 from eyla.gemini_writer import GeminiIntroWriter
 from eyla.groq_writer import GroqIntroWriter
 from eyla.models import Product
 from eyla.retry import WriterError
+from eyla.short_description import UnsupportedProduct
 from eyla.text import fold, size_range
 from eyla.woo_client import WooClient, WooError
 
@@ -24,6 +28,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = PROJECT_DIR / "config"
 EXAMPLES_PATH = CONFIG_DIR / "examples.json"
 BACKUP_DB = PROJECT_DIR / "data" / "backups.sqlite"
+EDITS_CSV = PROJECT_DIR / "data" / "edits.csv"
 # Tried in this order; `--provider` forces one of them.
 PROVIDERS = {"gemini": GeminiIntroWriter.from_env, "groq": GroqIntroWriter.from_env}
 
@@ -40,10 +45,12 @@ def _missing_fields(product: Product) -> list[str]:
     category = " ".join(product.categories).casefold()
     is_set = SET_KEYWORD in category
     has_pearl = any(fold(PEARL_KEYWORD) in fold(stone) for stone in product.stone_types)
+    has_other_stone = any(fold(PEARL_KEYWORD) not in fold(stone) for stone in product.stone_types)
     required = [
         ("stone type", product.stone_types, True),
         ("metal", product.metal, True),
         ("pearl size", product.pearl_size, has_pearl),
+        ("stone size", product.stone_size, has_other_stone),
         ("clasp type", product.clasp_types, True),
         ("extension chain", product.extension_chain, True),
         ("bracelet size", product.bracelet_sizes, BRACELET_KEYWORD in category or is_set),
@@ -126,7 +133,7 @@ def _draft(args: list[str]) -> None:
         generator = _build_generator(console, provider)
         prompt = generator.build_prompt(product)
         draft = generator.generate(product)
-    except (WooError, WriterError) as e:
+    except (WooError, WriterError, UnsupportedProduct) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
 
@@ -134,8 +141,6 @@ def _draft(args: list[str]) -> None:
     console.print(Panel(Text(prompt), title="Prompt"))
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
     console.print(Panel(Text(draft.short_description), title="Short description"))
-    if draft.short_too_long:
-        console.print("[red]Short description sentence is too long.[/red]")
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
@@ -220,7 +225,7 @@ def _apply(args: list[str]) -> None:
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
-    if outcome in (Outcome.BANNED, Outcome.TOO_LONG, Outcome.BACKUP_FAILED, Outcome.MISMATCH):
+    if outcome in (Outcome.BANNED, Outcome.UNSUPPORTED, Outcome.BACKUP_FAILED, Outcome.MISMATCH):
         raise SystemExit(1)
 
 
@@ -260,8 +265,97 @@ def _autofill(args: list[str]) -> None:
         raise SystemExit(1)
 
 
+def _pct(rate: float) -> str:
+    return f"{rate * 100:.1f}%"
+
+
+def _summary_table(title: str, rows: dict[str, Summary]) -> Table:
+    table = Table(title=title)
+    for column in ("", "Count", "Unchanged", "Avg desc edit", "Avg short edit"):
+        table.add_column(column)
+    for label, s in rows.items():
+        table.add_row(
+            label, str(s.count), f"{s.unchanged_pct:.1f}%",
+            _pct(s.avg_edit_rate["description"]), _pct(s.avg_edit_rate["short_description"]),
+        )
+    return table
+
+
+def _edits(args: list[str]) -> None:
+    """Measure how much humans edited the generated texts. Read-only."""
+    console = Console()
+    usage = "eyla edits [--show ID | --csv [PATH]]"
+    show_arg, rest = _pop_option(args, "--show")
+    csv_arg, rest = _pop_option(rest, "--csv")
+    if rest or (show_arg is not None and csv_arg is not None) or (
+        show_arg is not None and not show_arg.isdigit()
+    ):
+        console.print(f"[red]Usage:[/red] {usage}  (--show needs a product id and cannot be combined with --csv)")
+        raise SystemExit(2)
+    try:
+        with WooClient.from_env() as client:
+            if show_arg is not None:
+                products = [client.get_product(int(show_arg))]
+            else:
+                products = client.list_products()
+    except WooError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+
+    marked = [p for p in products if p.eyla_generated is not None]
+    edits = [e for p in marked if (e := analyze_product(p))]
+    if len(edits) < len(marked):
+        console.print(f"[yellow]Warning:[/yellow] {len(marked) - len(edits)} product(s) have an unreadable marker, skipped.")
+    if show_arg is not None:
+        if not edits:
+            console.print(f"[red]Error:[/red] product {show_arg} has no readable {MARKER_KEY} marker")
+            raise SystemExit(1)
+        _show_diff(console, marked[0], edits[0])
+        return
+
+    table = Table(title=f"Edited generated texts ({len(edits)})")
+    for column in ("ID", "Name", "Status", "Provider", "Desc edit", "Short edit"):
+        table.add_column(column)
+    for e in edits:
+        table.add_row(
+            str(e.id), e.name, e.status, e.provider,
+            _pct(e.fields["description"].edit_rate), _pct(e.fields["short_description"].edit_rate),
+        )
+    console.print(table)
+    if not edits:
+        console.print("No products with an _eyla_generated marker.")
+        return
+    console.print(_summary_table("Summary", {"all": summarize(edits)}))
+    console.print(_summary_table("By provider", summarize_by_provider(edits)))
+
+    if csv_arg is not None:
+        path = Path(csv_arg) if csv_arg else EDITS_CSV
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+            writer.writeheader()
+            writer.writerows(csv_row(e) for e in edits)
+        console.print(f"Wrote {len(edits)} row(s) to {path}", highlight=False)
+
+
+def _show_diff(console: Console, product: Product, edit: ProductEdit) -> None:
+    """Colored word diff, generated -> current: removed red, added green."""
+    marker = json.loads(product.eyla_generated or "{}")
+    current = {"description": product.description, "short_description": product.short_description}
+    console.print(f"[bold]#{product.id} {product.name}[/bold] ({edit.provider})", highlight=False)
+    for field in FIELDS:
+        text = Text()
+        for kind, words in word_diff(normalize(marker.get(field, "")), normalize(current[field])):
+            style = {"removed": "red strike", "added": "green"}.get(kind, "")
+            text.append(words + " ", style=style)
+        console.print(Panel(text, title=f"{field}: {_pct(edit.fields[field].edit_rate)} edited"))
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if args and args[0] == "edits":
+        _edits(args[1:])
+        return
     if args and args[0] == "autofill":
         _autofill(args[1:])
         return
@@ -308,11 +402,15 @@ def main() -> None:
             FakeIntroWriter(),
             EXAMPLES_PATH,
         )
-        draft = generator.generate(products[0])
-        console.print(Panel(Text(draft.full_text), title=f"Draft: #{products[0].id} {products[0].name}"))
-        console.print(Panel(Text(draft.short_description), title="Short description"))
-        hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
-        console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
+        try:
+            draft = generator.generate(products[0])
+        except UnsupportedProduct as e:
+            console.print(f"[yellow]No sample draft for #{products[0].id}: unsupported product: {e}[/yellow]", highlight=False)
+        else:
+            console.print(Panel(Text(draft.full_text), title=f"Draft: #{products[0].id} {products[0].name}"))
+            console.print(Panel(Text(draft.short_description), title="Short description"))
+            hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
+            console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
     warnings = [(p, missing) for p in products if (missing := _missing_fields(p))]
     console.print(f"\n[bold yellow]Warnings ({len(warnings)})[/bold yellow]")

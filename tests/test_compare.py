@@ -12,14 +12,14 @@ from eyla.retry import WriterError
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 PRODUCT = Product(
-    id=7, name="Test Bileklik", status="publish", price=None, categories=["Bileklik"], stone_types=[],
+    id=7, name="Test Bileklik", status="publish", price=None, categories=["Bileklik"], stone_types=["Tatlı Su İncisi"],
     bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[], image_urls=[],
     description="<p>old</p>", short_description="old short",
 )
 
 
 class Writer:
-    def __init__(self, intro="Zarif bir giriş", short="sade ve zarif duruşuyla gerçek tatlı su incisinden", error=None):
+    def __init__(self, intro="Zarif bir giriş", short="Gerçek tatlı su incilerinden oluşan bileklik, sade ve zarif görünür.", error=None):
         self.intro, self.short, self.error = intro, short, error
 
     def write_intro(self, product, prompt):
@@ -53,7 +53,7 @@ def test_each_model_gets_its_own_draft_and_timing():
     assert "Birinci giriş" in results[0].intro and "İkinci giriş" in results[1].intro
     assert [r.seconds for r in results] == [1.5, 4.0]
     assert all(r.error is None and r.banned == [] for r in results)
-    assert all(r.short.startswith("Bu bileklik, sade ve zarif") for r in results)
+    assert all("gerçek tatlı su incileriyle hazırlanan bileklik" in r.short.lower() for r in results)
 
 
 def test_banned_hits_are_listed_per_model():
@@ -76,7 +76,7 @@ def test_comparison_table_shows_models_texts_time_and_banned_hits():
     buf = io.StringIO()
     render_comparison(results, PRODUCT, Console(file=buf, width=200))
     out = buf.getvalue()
-    for expected in ("m1", "m2", "1.5s", "2.2s", "Zarif bir giriş", "kusur (worrying)", "none", "Bu bileklik"):
+    for expected in ("m1", "m2", "1.5s", "2.2s", "Zarif bir giriş", "kusur (worrying)", "none", "günlük kombinleri tamamlar"):
         assert expected in out
 
 

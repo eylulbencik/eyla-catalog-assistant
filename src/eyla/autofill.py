@@ -13,9 +13,10 @@ from rich.panel import Panel
 from rich.text import Text
 
 from eyla.apply import to_html
-from eyla.generator import DescriptionDraft, RejectedOutput
+from eyla.generator import DescriptionDraft
 from eyla.models import Product
 from eyla.retry import WriterError
+from eyla.short_description import UnsupportedProduct
 from eyla.woo_client import WooError
 
 MARKER_KEY = "_eyla_generated"
@@ -95,7 +96,7 @@ def run_autofill(
     product is considered, under the same eligibility rules.
 
     A product is skipped (with the reason logged) when required attributes are missing, banned
-    phrases remain after the retries, or the short sentence is too long. A failed provider or a
+    phrases remain after the retries, or it has a material or type the short templates do not know. A failed provider or a
     failed write counts as an error and the run moves on to the next product.
     """
     result = AutofillResult()
@@ -130,8 +131,8 @@ def run_autofill(
 
         try:
             draft = generator.generate(product)
-        except RejectedOutput as e:
-            skip("rejected output", f"rejected output: {e}")
+        except UnsupportedProduct as e:
+            skip("unsupported product", f"unsupported product: {e}")
             continue
         except WriterError as e:
             result.errors += 1
@@ -141,9 +142,6 @@ def run_autofill(
         if draft.banned_hits:
             hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
             skip("banned phrases", f"banned phrases remain: {hits}")
-            continue
-        if draft.short_too_long:
-            skip("short description too long")
             continue
 
         description, short_description = to_html(draft.full_text), to_html(draft.short_description)

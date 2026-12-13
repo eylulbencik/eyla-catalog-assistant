@@ -1,0 +1,35 @@
+{
+  "symbol": "🐚",
+  "pearl_term": "Tatlı Su İncisi",
+  "shape_words": ["barok", "amorf", "oval", "yuvarlak"],
+  "materials": {
+    "Tatlı Su İncisi": {
+      "base": "gerçek {shape}tatlı su incileri",
+      "from": "gerçek {shape}tatlı su incilerinden",
+      "with": "gerçek {shape}tatlı su incileriyle"
+    },
+    "Ametist": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
+    "Sitrin": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
+    "Kuvars": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
+    "Pembe Kuvars": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
+    "Mavi Kuvars": {"base": "{x} taşları", "from": "{x} taşlarından", "with": "{x} taşlarıyla"},
+    "Hematit": {"base": "{x} taşları", "from": "{x} taşlarından", "with": "{x} taşlarıyla"},
+    "Sedef": {"base": "sedef", "from": "sedeften", "with": "sedefle"}
+  },
+  "types": {
+    "bileklik": {"dative": "bilekliğe", "place": "bileğinizde"},
+    "kolye": {"dative": "kolyeye", "place": "boynunuzda"},
+    "set": {"dative": "sete", "place": "üzerinizde"}
+  },
+  "type_priority": ["set", "kolye", "bileklik"],
+  "adjective_pairs": ["sade ve zarif", "sade ve şık", "zarif ve modern", "doğal ve zarif", "sade ve modern"],
+  "templates_any": [
+    "{mat_from} oluşan {type}, {adj} bir görünüm sunar.",
+    "{mat_with} elde hazırlanan {type}, {place} zarif bir ışıltı bırakır.",
+    "İnce bir dokunuş arayanlar için {mat_with} hazırlanan {type}, günlük kombinleri tamamlar."
+  ],
+  "templates_pearl_only": [
+    "Gerçek {shape}tatlı su incilerinin parlaklığı, bu {dative} {adj} bir hava katar.",
+    "Her tanesi gerçek {shape}tatlı su incisi olan {type}, sadeliği ile dikkat çeker."
+  ]
+}

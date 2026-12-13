@@ -9,7 +9,7 @@ from eyla.models import Product
 from eyla.retry import WriterError
 
 PRODUCT = Product(
-    id=7, name="Test", status="publish", price=None, categories=[], stone_types=[],
+    id=7, name="Test", status="publish", price=None, categories=["Bileklik"], stone_types=["Tatlı Su İncisi"],
     bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[], image_urls=[],
     description="<p>old</p>", short_description="old short",
 )
@@ -32,26 +32,22 @@ class FakeWoo:
 
 
 class Writer:
-    def __init__(self, short_error=None):
-        self.short_error, self.calls = short_error, 0
+    def __init__(self, error=None):
+        self.error, self.calls = error, 0
 
     def write_intro(self, product, prompt):
         self.calls += 1
+        if self.error:
+            raise self.error
         return "Zarif bir giriş"
-
-    def write_short(self, product, prompt):
-        self.calls += 1
-        if self.short_error:
-            raise self.short_error
-        return "Zarif bir cümle"
 
 
 @pytest.fixture
 def cli(monkeypatch, tmp_path):
-    """gemini fails in its short description, groq works. Returns the two writers."""
+    """gemini fails, groq works. Returns the two writers."""
     monkeypatch.setattr(eyla, "WooClient", FakeWoo)
     monkeypatch.setattr(eyla, "BACKUP_DB", tmp_path / "data" / "b.sqlite")
-    gemini, groq_writer = Writer(short_error=WriterError("short down")), Writer()
+    gemini, groq_writer = Writer(error=WriterError("gemini down")), Writer()
     monkeypatch.setattr(eyla, "PROVIDERS", {"gemini": lambda: gemini, "groq": lambda: groq_writer})
     return gemini, groq_writer
 
@@ -63,12 +59,12 @@ def test_fallback_provider_is_named_once_and_warned_about(cli, capsys, run):
     out = capsys.readouterr().out
     assert out.count("Written by: groq") == 1
     assert FALLBACK_WARNING in out
-    assert gemini.calls == 2 and groq_writer.calls == 2  # groq wrote the whole draft
+    assert gemini.calls == 1 and groq_writer.calls == 1  # groq wrote the whole draft
 
 
 def test_no_warning_when_the_first_provider_works(cli, capsys):
     gemini, groq_writer = cli
-    gemini.short_error = None
+    gemini.error = None
     eyla._apply(["7"])
     out = capsys.readouterr().out
     assert out.count("Written by: gemini") == 1 and FALLBACK_WARNING not in out
@@ -83,7 +79,7 @@ def test_provider_flag_disables_fallback(cli, capsys, run, flag):
         run(["7", *flag])
     assert e.value.code == 1
     out = capsys.readouterr().out
-    assert "short down" in out and "Traceback" not in out and FALLBACK_WARNING not in out
+    assert "gemini down" in out and "Traceback" not in out and FALLBACK_WARNING not in out
     assert groq_writer.calls == 0  # never used as a fallback
 
 
@@ -119,7 +115,6 @@ def test_offline_prints_one_readable_error_and_exits_1(cli, capsys, monkeypatch,
         def write_intro(self, product, prompt):
             raise httpx2.ConnectError("Temporary failure in name resolution")
 
-        write_short = write_intro
 
     monkeypatch.setitem(eyla.PROVIDERS, "gemini", Offline)
     monkeypatch.setitem(eyla.PROVIDERS, "groq", Offline)
@@ -129,3 +124,42 @@ def test_offline_prints_one_readable_error_and_exits_1(cli, capsys, monkeypatch,
     out = capsys.readouterr().out
     assert "Traceback" not in out
     assert "All AI providers failed: gemini: network error; groq: network error" in out
+
+
+def _marked(pid, provider, description, current):
+    import json
+    marker = {"description": description, "short_description": "kısa", "provider": provider, "model": "m"}
+    return PRODUCT.model_copy(update={
+        "id": pid, "name": f"P{pid}", "description": current, "short_description": "kısa",
+        "eyla_generated": json.dumps(marker),
+    })
+
+
+def _edits_woo(products):
+    class Woo(FakeWoo):
+        def list_products(self):
+            return products
+
+        def get_product(self, product_id):
+            return next(p for p in products if p.id == product_id)
+
+    return Woo
+
+
+def test_edits_prints_table_and_writes_csv(monkeypatch, tmp_path, capsys):
+    products = [_marked(1, "groq", "bir iki", "bir iki"), _marked(2, "gemini", "bir iki", "bir üç"), PRODUCT]
+    monkeypatch.setattr(eyla, "WooClient", _edits_woo(products))
+    monkeypatch.setattr("sys.argv", ["eyla", "edits", "--csv", str(tmp_path / "e.csv")])
+    eyla.main()
+    out = capsys.readouterr().out
+    assert "P1" in out and "P2" in out and "gemini" in out and "By provider" in out
+    rows = (tmp_path / "e.csv").read_text().splitlines()
+    assert len(rows) == 3 and rows[0].startswith("id,name,status,provider")
+
+
+def test_edits_show_prints_word_diff(monkeypatch, capsys):
+    monkeypatch.setattr(eyla, "WooClient", _edits_woo([_marked(2, "gemini", "bir iki", "bir üç")]))
+    monkeypatch.setattr("sys.argv", ["eyla", "edits", "--show", "2"])
+    eyla.main()
+    out = capsys.readouterr().out
+    assert "iki" in out and "üç" in out

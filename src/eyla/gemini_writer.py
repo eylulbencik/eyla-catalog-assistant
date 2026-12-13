@@ -62,10 +62,6 @@ class GeminiIntroWriter:
         """Send the prompt to Gemini and return the stripped intro text."""
         return self._complete(prompt)
 
-    def write_short(self, product: Product, prompt: str) -> str:
-        """Send the short-description prompt to Gemini and return the stripped sentence."""
-        return self._complete(prompt)
-
     def _complete(self, prompt: str) -> str:
         try:
             return with_retry(lambda: self._call(prompt), sleep=self._sleep)

@@ -3,6 +3,6 @@
   "misleading": ["doğal inci", "şifa", "iyileştirir", "tedavi eder", "ömür boyu", "sonsuza dek", "hiç solmaz", "hiç bozulmaz", "lüks", "en kaliteli"],
   "worrying": ["kararma", "kararabilir", "fotoğraftakinden farklı", "kusur", "hata", "pürüz", "kırılabilir", "kopabilir"],
   "off_topic": ["iade", "değişim"],
-  "false_craft": ["şekillendiril", "şekillendir", "işlenmiş", "işlendi", "kesilmiş", "yontul", "cilalan", "usta", "ustalar", "zanaatkâr", "zanaatkar", "ekibimiz", "çalışanlarımız"],
+  "false_craft": ["şekillendiril", "şekillendir", "işlenmiş", "işlendi", "kesilmiş", "yontul", "cilalan", "usta", "ustalar", "zanaatkâr", "zanaatkar", "ekibimiz", "çalışanlarımız", "oluştur", "süslen", "bezen"],
   "allowed": ["kusursuz", "hatasız"]
 }

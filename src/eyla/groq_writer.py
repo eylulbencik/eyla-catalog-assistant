@@ -65,9 +65,6 @@ class GroqIntroWriter:
     def write_intro(self, product: Product, prompt: str) -> str:
         return self._complete(prompt)
 
-    def write_short(self, product: Product, prompt: str) -> str:
-        return self._complete(prompt)
-
     def _complete(self, prompt: str) -> str:
         try:
             return with_retry(lambda: self._call(prompt), sleep=self._sleep)

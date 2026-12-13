@@ -43,7 +43,7 @@ def test_gemini_sends_temperature_0_4_by_default():
     writer = GeminiIntroWriter.from_env()
     configs = gemini_capturing(writer)
     writer.write_intro(None, "p")
-    writer.write_short(None, "p")
+    writer.write_intro(None, "p")
     assert [c.temperature for c in configs] == [0.4, 0.4]
 
 
@@ -51,7 +51,7 @@ def test_groq_sends_temperature_0_4_by_default():
     writer = GroqIntroWriter.from_env()
     calls = groq_capturing(writer)
     writer.write_intro(None, "p")
-    writer.write_short(None, "p")
+    writer.write_intro(None, "p")
     assert [c["temperature"] for c in calls] == [0.4, 0.4]
 
 

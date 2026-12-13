@@ -14,29 +14,23 @@ from pathlib import Path
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 PRODUCT = Product(
-    id=1, name="Test", status="publish", price=None, categories=[], stone_types=[],
+    id=1, name="Test", status="publish", price=None, categories=["Bileklik"], stone_types=["Tatlı Su İncisi"],
     bracelet_sizes=[], necklace_lengths=[], clasp_types=[], extension_chain=[], image_urls=[],
 )
 
 
 class Writer:
-    """Scripted provider: texts are "<name>-intro" / "<name>-short"; errors can be injected."""
+    """Scripted provider: the intro is "<name>-intro"; an error can be injected."""
 
-    def __init__(self, name, intro_error=None, short_error=None):
-        self.name, self.intro_error, self.short_error = name, intro_error, short_error
-        self.intro_calls = self.short_calls = 0
+    def __init__(self, name, intro_error=None):
+        self.name, self.intro_error = name, intro_error
+        self.intro_calls = 0
 
     def write_intro(self, product, prompt):
         self.intro_calls += 1
         if self.intro_error:
             raise self.intro_error
         return f"{self.name}-intro"
-
-    def write_short(self, product, prompt):
-        self.short_calls += 1
-        if self.short_error:
-            raise self.short_error
-        return f"{self.name}-short"
 
 
 def chain(*writers) -> FallbackGenerator:
@@ -50,21 +44,9 @@ def test_first_provider_writes_the_whole_draft_and_second_is_untouched():
     a, b = Writer("a"), Writer("b")
     c = chain(a, b)
     draft = c.generate(PRODUCT)
-    assert draft.intro.startswith("a-intro") and "a-short" in draft.short_description
+    assert draft.intro.startswith("a-intro")
     assert (c.provider, c.fell_back) == ("a", False)
-    assert b.intro_calls == 0 and b.short_calls == 0
-
-
-def test_failure_in_the_short_description_regenerates_the_whole_draft_with_the_next_provider():
-    a = Writer("a", short_error=WriterError("short down"))
-    b = Writer("b")
-    c = chain(a, b)
-    draft = c.generate(PRODUCT)
-    assert a.intro_calls == 1 and a.short_calls == 1  # a wrote an intro, then failed on the short text
-    assert draft.intro.startswith("b-intro")  # ...but none of a's text is used
-    assert "b-short" in draft.short_description
-    assert "a-" not in draft.full_text + draft.short_description
-    assert (c.provider, c.fell_back) == ("b", True)
+    assert b.intro_calls == 0
 
 
 def test_failure_in_the_intro_moves_on_too():
@@ -81,7 +63,7 @@ def test_raw_network_error_moves_on_to_the_next_provider():
 def test_all_failing_gives_one_clear_error_naming_every_provider():
     c = chain(
         Writer("gemini", intro_error=httpx2.ConnectError("dns")),
-        Writer("groq", short_error=WriterError("network error")),
+        Writer("groq", intro_error=WriterError("network error")),
     )
     with pytest.raises(AllWritersFailed) as e:
         c.generate(PRODUCT)
