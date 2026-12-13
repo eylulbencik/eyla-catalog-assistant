@@ -45,6 +45,10 @@ class GroqIntroWriter:
     def __repr__(self) -> str:  # no API key
         return f"GroqIntroWriter(model={self._model!r})"
 
+    @property
+    def model(self) -> str:
+        return self._model
+
     @classmethod
     def from_env(cls, model: str | None = None) -> "GroqIntroWriter":
         """Read GROQ_API_KEY (required), GROQ_MODEL and GROQ_TEMPERATURE (optional).

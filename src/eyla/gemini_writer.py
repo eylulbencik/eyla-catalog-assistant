@@ -44,6 +44,10 @@ class GeminiIntroWriter:
     def __repr__(self) -> str:  # no API key
         return f"GeminiIntroWriter(model={self._model!r})"
 
+    @property
+    def model(self) -> str:
+        return self._model
+
     @classmethod
     def from_env(cls) -> "GeminiIntroWriter":
         """Read GEMINI_API_KEY (required), GEMINI_MODEL and GEMINI_TEMPERATURE (optional)."""

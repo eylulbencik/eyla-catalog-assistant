@@ -35,6 +35,7 @@ class Product(BaseModel):
     description: str = ""
     short_description: str = ""
     tags: list[str] = []
+    meta_keys: list[str] = []
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Self:
@@ -57,4 +58,5 @@ class Product(BaseModel):
             description=data.get("description") or "",
             short_description=data.get("short_description") or "",
             tags=[t["name"] for t in data.get("tags", [])],
+            meta_keys=[m["key"] for m in data.get("meta_data", []) if "key" in m],
         )

@@ -76,6 +76,11 @@ class SuggestionGenerator:
         self._banned = banned
         self._intro_writer = intro_writer
 
+    @property
+    def model(self) -> str | None:
+        """The model name of the intro writer, when it has one (fakes do not)."""
+        return getattr(self._intro_writer, "model", None)
+
     def _stone_meaning_lines(self) -> list[str]:
         meanings = self._template["stone_meanings"]
         lines = [f"- {stone}: {meaning}" for stone, meaning in meanings.items()]

@@ -22,6 +22,7 @@ class FallbackGenerator:
     def __init__(self, generators: list[tuple[str, SuggestionGenerator]]) -> None:
         self._generators = generators
         self.provider: str | None = None
+        self.model: str | None = None
         self.fell_back = False
 
     def build_prompt(self, product: Product) -> str:
@@ -38,7 +39,7 @@ class FallbackGenerator:
             except NETWORK_ERRORS:  # a writer that did not wrap its own network errors
                 failures.append(f"{name}: network error")
                 continue
-            self.provider, self.fell_back = name, index > 0
+            self.provider, self.model, self.fell_back = name, generator.model, index > 0
             return draft
         raise AllWritersFailed("All AI providers failed: " + "; ".join(failures))
 

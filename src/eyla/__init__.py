@@ -8,6 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from eyla.apply import Outcome, apply_description
+from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.compare import compare_models, render_comparison
@@ -223,8 +224,47 @@ def _apply(args: list[str]) -> None:
         raise SystemExit(1)
 
 
+def _autofill(args: list[str]) -> None:
+    """Fill empty draft products with generated texts. Unattended: no prompt, dry run by default."""
+    console = Console()
+    usage = "eyla autofill [--dry-run | --write] [--limit N] [--id N]"
+    limit_arg, rest = _pop_option(args, "--limit")
+    id_arg, rest = _pop_option(rest, "--id")
+    product_id = None
+    if id_arg is not None:
+        if not id_arg.isdigit() or int(id_arg) < 1:
+            console.print(f"[red]Usage:[/red] {usage}  (--id must be a positive number)")
+            raise SystemExit(2)
+        product_id = int(id_arg)
+    limit = DEFAULT_LIMIT
+    if limit_arg is not None:
+        if not limit_arg.isdigit() or int(limit_arg) < 1:
+            console.print(f"[red]Usage:[/red] {usage}  (--limit must be a positive number)")
+            raise SystemExit(2)
+        limit = int(limit_arg)
+    if any(a not in ("--dry-run", "--write") for a in rest) or ("--dry-run" in rest and "--write" in rest):
+        console.print(f"[red]Usage:[/red] {usage}  (--dry-run and --write cannot be combined)")
+        raise SystemExit(2)
+    write = "--write" in rest
+    try:
+        with WooClient.from_env() as client:
+            generator = _build_generator(console, None)
+            result = run_autofill(
+                client, generator, write=write, limit=limit, console=console, missing_fields=_missing_fields,
+                product_id=product_id,
+            )
+    except (WooError, WriterError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+    if result.all_failed:
+        raise SystemExit(1)
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if args and args[0] == "autofill":
+        _autofill(args[1:])
+        return
     if args and args[0] == "apply":
         _apply(args[1:])
         return

@@ -14,7 +14,7 @@ class WooError(Exception):
 
 
 class WooClient:
-    """Client for the WooCommerce REST API. Reads via GET; the only write is update_texts."""
+    """Client for the WooCommerce REST API. Reads via GET; writes are update_texts and update_content."""
 
     def __init__(self, base_url: str, username: str, app_password: str) -> None:
         self._base_url = base_url.rstrip("/")
@@ -38,10 +38,17 @@ class WooClient:
         return cls(*(os.environ[key] for key in _REQUIRED_ENV))
 
     def list_products(self) -> list[Product]:
+        return self._list_products(status="any")
+
+    def list_draft_products(self) -> list[Product]:
+        """Every product with status=draft, oldest id first, across all pages."""
+        return self._list_products(status="draft", orderby="id", order="asc")
+
+    def _list_products(self, **filters: str) -> list[Product]:
         products: list[Product] = []
         page, total_pages = 1, 1
         while page <= total_pages:
-            response = self._get("/wp-json/wc/v3/products", per_page=100, status="any", page=page)
+            response = self._get("/wp-json/wc/v3/products", per_page=100, page=page, **filters)
             total_pages = int(response.headers.get("X-WP-TotalPages", 1))
             products.extend(Product.from_api(item) for item in response.json())
             page += 1
@@ -51,8 +58,18 @@ class WooClient:
         return Product.from_api(self._get(f"/wp-json/wc/v3/products/{product_id}").json())
 
     def update_texts(self, product_id: int, description: str, short_description: str) -> None:
-        """The only write: PUT /products/<id> with ONLY description and short_description."""
-        body = {"description": description, "short_description": short_description}
+        """PUT /products/<id> with ONLY description and short_description."""
+        self._put(product_id, {"description": description, "short_description": short_description})
+
+    def update_content(
+        self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
+    ) -> None:
+        """One PUT with description, short_description and meta_data ({"key", "value"} items) only."""
+        self._put(product_id, {
+            "description": description, "short_description": short_description, "meta_data": meta_data,
+        })
+
+    def _put(self, product_id: int, body: dict[str, object]) -> None:
         try:
             self._http.put(f"/wp-json/wc/v3/products/{product_id}", json=body).raise_for_status()
         except httpx.HTTPStatusError as e:
