@@ -19,24 +19,39 @@
     "no_metal": "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro; they belong only in the specs.",
     "pearl_term_max_uses": 1,
     "variation_framing": "Describe differences between pearls as a gift of nature, never as a flaw.",
-    "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'."
+    "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'.",
+    "craft_description": "Describe the craft only as designing and stringing by hand (tasarlamak, dizmek, el emeği); never as shaping, carving, polishing or processing the stones."
   },
+  "production_facts": [
+    "İnciler ve doğal taşlar hazır olarak temin edilir; biz onları şekillendirmeyiz, kesmeyiz, işlemeyiz.",
+    "Biz tasarlarız ve taşları/incileri tek tek elde dizeriz.",
+    "Takıları tek bir kişi kendi eliyle yapar; usta, ustalar, ekip, çalışan, zanaatkâr yoktur.",
+    "Anlatım 'biz' dilinde olabilir (ör. 'özenle tasarladık', 'elde dizdik')."
+  ],
   "stone_meanings": {},
   "craft_phrases": [
     "el işçiliğiyle özenle hazırlandı",
     "tek tek elde dizildi",
     "atölyemizde sevgiyle tasarlandı",
-    "incelikle elde örüldü"
+    "incelikle elde hazırlandı"
   ],
   "short_description": {
     "max_chars": 120,
     "must_end_with": "🐚",
+    "openers": [["set", "Bu set"], ["kolye", "Bu kolye"], ["bileklik", "Bu bileklik"]],
+    "default_opener": "Bu takı",
+    "middle": {
+      "max_chars": 60,
+      "reject_endings": ["dı", "di", "du", "dü", "r"],
+      "reject_words": ["o"],
+      "reject_substrings": ["süslen"]
+    },
     "inherited_intro_rules": ["pearl_term", "pearl_term_max_uses", "pearl_shape", "stone_meanings"],
     "rules": {
-      "format": "Exactly one Turkish sentence, at most 120 characters including the closing symbol.",
-      "must_end_with": "🐚",
-      "product_name": "Do not repeat the full product name.",
-      "natural_sentence": "Write a grammatical, natural Turkish sentence that reads fluently, not a list of keywords.",
+      "format": "Return ONLY the middle part of the sentence: a short Turkish phrase of at most 60 characters. No quotes, no full sentence, no verb, no emoji, no punctuation at the end. Start in lowercase.",
+      "grammar": "It must read grammatically and naturally between the opener and the craft phrase, and end with the material in the ablative case (for example '...tatlı su incisinden').",
+      "look": "Describe the look of the piece (for example simple, elegant) and its pearl.",
+      "no_craft": "Do not mention handmade work or craftsmanship; the craft phrase already says that.",
       "no_intro_words": "Do not reuse words from the intro (given below); say something different.",
       "no_clasp_or_metal": "Do not mention the clasp type (kilit), the metal or stainless steel (çelik, paslanmaz çelik); the spec line is added separately."
     }
