@@ -67,7 +67,7 @@ class BannedShortWriter:
         return FakeIntroWriter().write_intro(product, prompt)
 
     def write_short(self, product, prompt):
-        return "Kusurlu görünebilir"
+        return "kusurlu bir görünüm"
 
 
 class LongShortWriter(BannedShortWriter):
@@ -218,12 +218,36 @@ def test_banned_hit_in_short_description_blocks_write():
     assert client.writes == [] and store.saved == [] and asked == []
 
 
-def test_short_description_over_120_chars_blocks_write():
+def test_short_sentence_over_the_limit_blocks_write(tmp_path):
+    import json
+
+    from eyla.generator import _load_json
+
+    template = _load_json(CONFIG_DIR / "description_template.json")
+    template["short_description"]["max_chars"] = 20
+    path = tmp_path / "template.json"
+    path.write_text(json.dumps(template, ensure_ascii=False), encoding="utf-8")
+    short_generator = SuggestionGenerator(path, CONFIG_DIR / "banned_phrases.json", FakeIntroWriter())
+
     events: list = []
     client, store = FakeClient(events), RecordingStore(events)
-    outcome, asked = run(client, store, writer=LongShortWriter())
+    asked: list[str] = []
+    outcome = apply_description(
+        client, short_generator, store, 7,
+        write=True, ask=lambda p: asked.append(p) or "y", console=Console(file=open("/dev/null", "w")),
+    )
     assert outcome is Outcome.TOO_LONG
     assert client.writes == [] and store.saved == [] and asked == []
+
+
+def test_rejected_short_part_stops_before_anything_is_written():
+    from eyla.generator import RejectedOutput
+
+    events: list = []
+    client, store = FakeClient(events), RecordingStore(events)
+    with pytest.raises(RejectedOutput):
+        run(client, store, writer=LongShortWriter())
+    assert client.writes == [] and store.saved == []
 
 
 def test_both_texts_are_written_and_backed_up():
@@ -262,6 +286,6 @@ def test_preview_names_the_provider_that_wrote_the_draft():
     apply_description(
         FakeClient([]), generator(), RecordingStore([]), 7,
         write=False, ask=lambda _: "n", console=Console(file=buf, width=200),
-        source_label=lambda: "groq",
+        report=lambda console: console.print("Written by: groq"),
     )
     assert "Written by: groq" in buf.getvalue()

@@ -61,7 +61,7 @@ def gemini_with(*outcomes):
     queue = list(outcomes)
     calls: list[int] = []
 
-    def generate_content(model, contents):
+    def generate_content(model, contents, config=None):
         calls.append(1)
         outcome = queue.pop(0)
         if isinstance(outcome, Exception):

@@ -1,6 +1,8 @@
 from collections.abc import Callable
 
-from eyla.generator import IntroWriter
+from rich.console import Console
+
+from eyla.generator import DescriptionDraft, IntroWriter, SuggestionGenerator
 from eyla.models import Product
 from eyla.retry import NETWORK_ERRORS, WriterError
 
@@ -9,61 +11,62 @@ class AllWritersFailed(WriterError):
     """Every configured provider failed (each one after its own retries)."""
 
 
-class FallbackWriter:
-    """Implements the IntroWriter protocol over several providers, tried in order.
+class FallbackGenerator:
+    """Generates a whole draft with one provider; if any part fails, redoes it with the next.
 
-    Moves to the next provider only when one raises WriterError, which a provider does after
-    its own retries are used up. Records which provider produced each text.
+    A draft is never mixed: the intro and the short description always come from the same
+    provider. Providers are tried in order, and only a WriterError (raised by a provider after its
+    own retries) or a raw network error moves on to the next one.
     """
 
-    def __init__(self, writers: list[IntroWriter]) -> None:
-        self._writers = writers
-        self.providers: dict[str, str] = {}
+    def __init__(self, generators: list[tuple[str, SuggestionGenerator]]) -> None:
+        self._generators = generators
+        self.provider: str | None = None
+        self.fell_back = False
 
-    @staticmethod
-    def _name(writer: IntroWriter) -> str:
-        return getattr(writer, "name", type(writer).__name__)
+    def build_prompt(self, product: Product) -> str:
+        return self._generators[0][1].build_prompt(product)
 
-    def write_intro(self, product: Product, prompt: str) -> str:
-        return self._try("intro", lambda w: w.write_intro(product, prompt))
-
-    def write_short(self, product: Product, prompt: str) -> str:
-        return self._try("short", lambda w: w.write_short(product, prompt))
-
-    def _try(self, kind: str, call: Callable[[IntroWriter], str]) -> str:
+    def generate(self, product: Product) -> DescriptionDraft:
         failures: list[str] = []
-        for writer in self._writers:
+        for index, (name, generator) in enumerate(self._generators):
             try:
-                text = call(writer)
+                draft = generator.generate(product)
             except WriterError as e:
-                failures.append(f"{self._name(writer)}: {e}")
+                failures.append(f"{name}: {e}")
                 continue
             except NETWORK_ERRORS:  # a writer that did not wrap its own network errors
-                failures.append(f"{self._name(writer)}: network error")
+                failures.append(f"{name}: network error")
                 continue
-            self.providers[kind] = self._name(writer)
-            return text
-        raise AllWritersFailed("All AI providers failed: " + "; ".join(failures or ["none configured"]))
+            self.provider, self.fell_back = name, index > 0
+            return draft
+        raise AllWritersFailed("All AI providers failed: " + "; ".join(failures))
 
-    @property
-    def summary(self) -> str:
-        """"gemini", or "intro: groq, short: gemini" when two providers wrote the two texts."""
-        names = set(self.providers.values())
-        if len(names) <= 1:
-            return ", ".join(names)
-        return ", ".join(f"{kind}: {name}" for kind, name in self.providers.items())
+    def report(self, console: Console) -> None:
+        """Say which provider wrote the draft, and warn when it was not the first choice."""
+        console.print(f"[bold]Written by:[/bold] {self.provider}", highlight=False)
+        if self.fell_back:
+            console.print("[yellow]Fallback provider wrote this draft, read carefully.[/yellow]")
 
 
-def build_fallback_writer(
-    factories: list[tuple[str, Callable[[], IntroWriter]]], warn: Callable[[str], None]
-) -> FallbackWriter:
-    """Build each provider; skip (with a warning) those that cannot be configured, e.g. no key."""
-    writers: list[IntroWriter] = []
+def build_providers(
+    factories: list[tuple[str, Callable[[], IntroWriter]]],
+    warn: Callable[[str], None],
+    only: str | None = None,
+) -> list[tuple[str, IntroWriter]]:
+    """Build the providers in order, skipping (with a warning) those without a key.
+
+    With `only`, build just that provider and let its error through: forcing a provider
+    means no fallback, so a missing key is an error, not a skip.
+    """
+    if only is not None:
+        return [(name, factory()) for name, factory in factories if name == only]
+    providers: list[tuple[str, IntroWriter]] = []
     for name, factory in factories:
         try:
-            writers.append(factory())
+            providers.append((name, factory()))
         except WriterError as e:
             warn(f"Skipping {name}: {e}")
-    if not writers:
-        raise WriterError("No LLM provider is configured; set GEMINI_API_KEY or GROQ_API_KEY in .env")
-    return FallbackWriter(writers)
+    if not providers:
+        raise WriterError("No AI provider is configured; set GEMINI_API_KEY or GROQ_API_KEY in .env")
+    return providers

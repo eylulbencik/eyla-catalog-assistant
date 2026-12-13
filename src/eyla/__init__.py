@@ -10,7 +10,8 @@ from rich.text import Text
 from eyla.apply import Outcome, apply_description
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
-from eyla.fallback import FallbackWriter, build_fallback_writer
+from eyla.compare import compare_models, render_comparison
+from eyla.fallback import FallbackGenerator, build_providers
 from eyla.gemini_writer import GeminiIntroWriter
 from eyla.groq_writer import GroqIntroWriter
 from eyla.models import Product
@@ -20,7 +21,10 @@ from eyla.woo_client import WooClient, WooError
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = PROJECT_DIR / "config"
+EXAMPLES_PATH = CONFIG_DIR / "examples.json"
 BACKUP_DB = PROJECT_DIR / "data" / "backups.sqlite"
+# Tried in this order; `--provider` forces one of them.
+PROVIDERS = {"gemini": GeminiIntroWriter.from_env, "groq": GroqIntroWriter.from_env}
 
 # Category names come from the store, so these keywords are in Turkish.
 BRACELET_KEYWORD = "bileklik"
@@ -56,36 +60,76 @@ def _size(product: Product) -> str:
     return " / ".join(parts) or "-"
 
 
-def _build_writer(console: Console) -> FallbackWriter:
-    """Gemini first, Groq as fallback; a provider without a key is skipped with a warning."""
-    return build_fallback_writer(
-        [("gemini", GeminiIntroWriter.from_env), ("groq", GroqIntroWriter.from_env)],
+def _pop_option(args: list[str], name: str) -> tuple[str | None, list[str]]:
+    """Pull `NAME value` / `NAME=value` out of args. Returns (value or None if absent, other args).
+
+    A NAME with no value gives "".
+    """
+    value: str | None = None
+    rest: list[str] = []
+    it = iter(args)
+    for arg in it:
+        if arg == name:
+            value = next(it, "")
+        elif arg.startswith(f"{name}="):
+            value = arg.split("=", 1)[1]
+        else:
+            rest.append(arg)
+    return value, rest
+
+
+def _split_provider(args: list[str], usage: str, console: Console) -> tuple[str | None, list[str]]:
+    """Pull `--provider NAME` out of args. Returns (provider, remaining args)."""
+    provider, rest = _pop_option(args, "--provider")
+    if provider is not None and provider not in PROVIDERS:
+        console.print(f"[red]Usage:[/red] {usage}  (--provider must be one of: {', '.join(PROVIDERS)})")
+        raise SystemExit(2)
+    return provider, rest
+
+
+def _build_generator(console: Console, provider: str | None) -> FallbackGenerator:
+    """One generator per provider, in order; a provider without a key is skipped with a warning."""
+    providers = build_providers(
+        list(PROVIDERS.items()),
         lambda message: console.print(f"[yellow]Warning:[/yellow] {message}", highlight=False),
+        only=provider,
     )
+    return FallbackGenerator([
+        (
+            name,
+            SuggestionGenerator(
+                CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json",
+                writer, EXAMPLES_PATH,
+            ),
+        )
+        for name, writer in providers
+    ])
 
 
-def _draft(product_id_arg: str) -> None:
+def _draft(args: list[str]) -> None:
     """Print an LLM-written draft for one product. Read-only: nothing is written to WooCommerce."""
     console = Console()
+    usage = "eyla draft <product_id> [--provider gemini|groq]"
+    provider, ids = _split_provider(args, usage, console)
+    if len(ids) != 1:
+        console.print(f"[red]Usage:[/red] {usage}")
+        raise SystemExit(2)
     try:
-        product_id = int(product_id_arg)
+        product_id = int(ids[0])
     except ValueError:
-        console.print(f"[red]Error:[/red] product id must be a number, got {product_id_arg!r}")
+        console.print(f"[red]Error:[/red] product id must be a number, got {ids[0]!r}")
         raise SystemExit(2) from None
     try:
         with WooClient.from_env() as client:
             product = client.get_product(product_id)
-        writer = _build_writer(console)
-        generator = SuggestionGenerator(
-            CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer
-        )
+        generator = _build_generator(console, provider)
         prompt = generator.build_prompt(product)
         draft = generator.generate(product)
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
 
-    console.print(f"[bold]Written by:[/bold] {writer.summary}", highlight=False)
+    generator.report(console)
     console.print(Panel(Text(prompt), title="Prompt"))
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
     console.print(Panel(Text(draft.short_description), title="Short description"))
@@ -93,6 +137,39 @@ def _draft(product_id_arg: str) -> None:
         console.print("[red]Short description sentence is too long.[/red]")
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
+
+
+def _compare(args: list[str]) -> None:
+    """Generate intro + short description with several Groq models and print them side by side.
+
+    Read-only: it fetches the product and calls the models; it never writes or backs up anything.
+    """
+    console = Console()
+    usage = "eyla compare <product_id> --models m1,m2,m3"
+    models_arg, ids = _pop_option(args, "--models")
+    models = list(dict.fromkeys(m.strip() for m in (models_arg or "").split(",") if m.strip()))
+    if len(ids) != 1 or not models:
+        console.print(f"[red]Usage:[/red] {usage}")
+        raise SystemExit(2)
+    try:
+        product_id = int(ids[0])
+    except ValueError:
+        console.print(f"[red]Error:[/red] product id must be a number, got {ids[0]!r}")
+        raise SystemExit(2) from None
+    try:
+        with WooClient.from_env() as client:
+            product = client.get_product(product_id)
+        generators = {
+            model: SuggestionGenerator(
+                CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json",
+                GroqIntroWriter.from_env(model), EXAMPLES_PATH,
+            )
+            for model in models
+        }
+    except (WooError, WriterError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+    render_comparison(compare_models(product, models, generators.__getitem__), product, console)
 
 
 def _backup(product_id_arg: str) -> None:
@@ -119,10 +196,12 @@ def _backup(product_id_arg: str) -> None:
 def _apply(args: list[str]) -> None:
     """Preview a generated description; with --write and a typed "y", back up and write it."""
     console = Console()
+    usage = "eyla apply <product_id> [--write] [--provider gemini|groq]"
+    provider, args = _split_provider(args, usage, console)
     write = "--write" in args
     ids = [a for a in args if a != "--write"]
     if len(ids) != 1:
-        console.print("[red]Usage:[/red] eyla apply <product_id> [--write]")
+        console.print(f"[red]Usage:[/red] {usage}")
         raise SystemExit(2)
     try:
         product_id = int(ids[0])
@@ -131,14 +210,11 @@ def _apply(args: list[str]) -> None:
         raise SystemExit(2) from None
     try:
         with WooClient.from_env() as client:
-            writer = _build_writer(console)
-            generator = SuggestionGenerator(
-                CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer
-            )
+            generator = _build_generator(console, provider)
             BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
             outcome = apply_description(
                 client, generator, BackupStore(BACKUP_DB), product_id,
-                write=write, ask=input, console=console, source_label=lambda: writer.summary,
+                write=write, ask=input, console=console, report=generator.report,
             )
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -152,11 +228,11 @@ def main() -> None:
     if args and args[0] == "apply":
         _apply(args[1:])
         return
+    if args and args[0] == "compare":
+        _compare(args[1:])
+        return
     if args and args[0] == "draft":
-        if len(args) != 2:
-            Console().print("[red]Usage:[/red] eyla draft <product_id>")
-            raise SystemExit(2)
-        _draft(args[1])
+        _draft(args[1:])
         return
     if args and args[0] == "backup":
         if len(args) != 2:
@@ -190,6 +266,7 @@ def main() -> None:
             CONFIG_DIR / "description_template.json",
             CONFIG_DIR / "banned_phrases.json",
             FakeIntroWriter(),
+            EXAMPLES_PATH,
         )
         draft = generator.generate(products[0])
         console.print(Panel(Text(draft.full_text), title=f"Draft: #{products[0].id} {products[0].name}"))

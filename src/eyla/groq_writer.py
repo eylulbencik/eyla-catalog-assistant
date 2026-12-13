@@ -6,7 +6,15 @@ import groq
 from dotenv import load_dotenv
 
 from eyla.models import Product
-from eyla.retry import RETRIES, TRANSIENT_STATUS, TransientError, WriterError, with_retry
+from eyla.retry import (
+    DEFAULT_TEMPERATURE,
+    RETRIES,
+    TRANSIENT_STATUS,
+    TransientError,
+    WriterError,
+    read_temperature,
+    with_retry,
+)
 
 # Production model on GroqCloud (self-serve limits), strong multilingual output.
 DEFAULT_MODEL = "openai/gpt-oss-120b"
@@ -22,9 +30,14 @@ class GroqIntroWriter:
     name = "groq"
 
     def __init__(
-        self, api_key: str, model: str = DEFAULT_MODEL, sleep: Callable[[float], None] = time.sleep
+        self,
+        api_key: str,
+        model: str = DEFAULT_MODEL,
+        sleep: Callable[[float], None] = time.sleep,
+        temperature: float = DEFAULT_TEMPERATURE,
     ) -> None:
         self._model = model
+        self._temperature = temperature
         self._sleep = sleep
         # max_retries=0: the SDK would silently retry on its own; we apply our own policy instead.
         self._client = groq.Groq(api_key=api_key, max_retries=0)
@@ -33,13 +46,17 @@ class GroqIntroWriter:
         return f"GroqIntroWriter(model={self._model!r})"
 
     @classmethod
-    def from_env(cls) -> "GroqIntroWriter":
-        """Read GROQ_API_KEY (required) and GROQ_MODEL (optional) from the environment/.env."""
+    def from_env(cls, model: str | None = None) -> "GroqIntroWriter":
+        """Read GROQ_API_KEY (required), GROQ_MODEL and GROQ_TEMPERATURE (optional).
+
+        An explicit `model` wins over GROQ_MODEL (used by `eyla compare`).
+        """
         load_dotenv()
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
             raise GroqError("Missing variable in .env: GROQ_API_KEY")
-        return cls(api_key, os.getenv("GROQ_MODEL") or DEFAULT_MODEL)
+        temperature = read_temperature("GROQ_TEMPERATURE", GroqError)
+        return cls(api_key, model or os.getenv("GROQ_MODEL") or DEFAULT_MODEL, temperature=temperature)
 
     def write_intro(self, product: Product, prompt: str) -> str:
         return self._complete(prompt)
@@ -56,7 +73,9 @@ class GroqIntroWriter:
     def _call(self, prompt: str) -> str:
         try:
             response = self._client.chat.completions.create(
-                model=self._model, messages=[{"role": "user", "content": prompt}]
+                model=self._model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=self._temperature,
             )
         except groq.APITimeoutError:
             raise TransientError("network error") from None
