@@ -59,6 +59,17 @@ class ShortDescriptionBuilder:
         pearl = self._cfg["pearl_term"]
         return sorted(dict.fromkeys(terms), key=lambda t: t != pearl)  # stable: pearl first
 
+    def material_class(self, product: Product) -> str:
+        """"pearl", "stone" or "mixed", from stone_types. No materials at all counts as "pearl"
+        (the original behaviour); an unknown material counts as a stone."""
+        pearl = fold(self._cfg["pearl_term"])
+        folded = [fold(raw) for raw in product.stone_types]
+        has_pearl = pearl in folded
+        has_stone = any(f != pearl for f in folded)
+        if has_pearl and has_stone:
+            return "mixed"
+        return "stone" if has_stone else "pearl"
+
     def shape(self, product: Product) -> str:
         """Pearl shape from the pearl_shape attribute; else a shape word in the product name."""
         if product.pearl_shape:

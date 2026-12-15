@@ -65,8 +65,8 @@ def test_stone_only(builder):
     assert builder.build(make_product(1, ["Pembe Kuvars"])) == (
         "Doğal pembe kuvars taşlarıyla elde hazırlanan bileklik, bileğinizde zarif bir ışıltı bırakır."
     )
-    assert builder.build(make_product(2, ["Mavi Kuvars"])) == (
-        "İnce bir dokunuş arayanlar için mavi kuvars taşlarıyla hazırlanan bileklik, günlük kombinleri tamamlar."
+    assert builder.build(make_product(2, ["Akuamarin"])) == (
+        "İnce bir dokunuş arayanlar için akuamarin taşlarıyla hazırlanan bileklik, günlük kombinleri tamamlar."
     )
     assert builder.build(make_product(0, ["Hematit"])).startswith("Hematit taşlarından oluşan bileklik")
     assert builder.build(make_product(0, ["Sedef"])).startswith("Sedeften oluşan bileklik")
@@ -203,7 +203,7 @@ def test_unsupported_product_fails_before_the_llm_is_called():
 # --- no banned phrase anywhere -----------------------------------------------------------------------
 
 def all_material_sets() -> list[list[str]]:
-    others = ["Ametist", "Sitrin", "Kuvars", "Pembe Kuvars", "Mavi Kuvars", "Hematit", "Sedef"]
+    others = ["Ametist", "Sitrin", "Kuvars", "Pembe Kuvars", "Akuamarin", "Hematit", "Sedef"]
     sets = [[PEARL]] + [[s] for s in others]
     sets += [[PEARL, s] for s in others]
     sets += [[PEARL, *pair] for pair in combinations(others, 2)]

@@ -222,7 +222,7 @@ def test_intro_prompt_contains_every_intro_example(generator):
     prompt = generator.build_prompt(make_product())
     assert EXAMPLES_HEADER in prompt
     for example in load_examples()["intro"]:
-        assert f"{example['p1']}\n\n{example['p2']}" in prompt
+        assert (f"{example['p1']}\n\n{example['p2']}" in prompt) == ("pearl" in example["classes"])
 
 
 def test_examples_come_before_the_product_facts(generator):
@@ -314,7 +314,7 @@ def test_no_craft_phrase_and_no_example_contains_a_banned_phrase(generator):
     offenders = {text: hits for text in texts if (hits := generator.find_banned(text))}
     assert offenders == {}
     assert "incelikle elde hazırlandı" in craft and "incelikle elde örüldü" not in craft
-    assert len(examples["intro"]) == 3 and "short" not in examples
+    assert len(examples["intro"]) == 6 and "short" not in examples
 
 
 def _plain_product() -> Product:
@@ -385,3 +385,317 @@ def test_oluşan_is_not_banned(generator, text):
 )
 def test_decorated_wording_is_banned_as_false_craft(generator, phrase, text):
     assert ("false_craft", phrase) in generator.find_banned(text)
+
+# --- material-aware intro ------------------------------------------------------------------------
+
+def made_of(*stones: str, pid: int = 1) -> Product:
+    return Product(
+        id=pid, name="Bileklik", status="publish", price=None, categories=["Bileklik"],
+        stone_types=list(stones), bracelet_sizes=[], necklace_lengths=[], clasp_types=[],
+        extension_chain=[], image_urls=[],
+    )
+
+
+PEARL, STONE_ONLY, MIXED = made_of("Tatlı Su İncisi"), made_of("Ametist", "Hematit"), made_of("Tatlı Su İncisi", "Ametist")
+
+
+@pytest.mark.parametrize(
+    ("stones", "expected"),
+    [
+        (["Tatlı Su İncisi"], "pearl"),
+        (["tatlı su incisi"], "pearl"),
+        (["Ametist"], "stone"),
+        (["Sedef"], "stone"),
+        (["Ametist", "Hematit", "Pembe Kuvars"], "stone"),
+        (["Tatlı Su İncisi", "Ametist"], "mixed"),
+        (["Sitrin", "Tatlı Su İncisi", "Sedef"], "mixed"),
+        ([], "pearl"),
+    ],
+)
+def test_material_class(generator, stones, expected):
+    assert generator.material_class(made_of(*stones)) == expected
+
+
+def test_pearl_prompt_keeps_the_current_rules(generator):
+    prompt = generator.build_prompt(PEARL)
+    template = generator._template["intro_rules"]
+    for key, value in template.items():
+        assert f"- {key}: {value}" in prompt
+    assert "about the natural variation of the pearls; it must end" in prompt
+
+
+def test_mixed_prompt_limits_the_nature_sentence_to_pearls(generator):
+    prompt = generator.build_prompt(MIXED)
+    assert "natural variation of the pearls only" in prompt
+    assert "make no nature, formation or origin claim about them" in prompt
+    assert "- pearl_term: gerçek tatlı su incisi" in prompt
+
+
+def test_stone_prompt_has_no_pearl_rules_and_focuses_on_look(generator):
+    prompt = generator.build_prompt(STONE_ONLY)
+    rules = prompt.split("Stone meanings:")[0]
+    for gone in ("pearl_term", "pearl_shape", "variation_framing", "natural variation of the pearls", "gerçek tatlı su incisi"):
+        assert gone not in rules
+    assert "look and design of the piece" in prompt and "how the material formed" in prompt
+    assert "never use the word 'inci'" in prompt
+
+
+def test_examples_are_used_only_for_their_own_classes(generator):
+    marker = "Examples of the desired style"
+    examples = load_examples()["intro"]
+    stone_only = [e for e in examples if e["classes"] == ["stone"]]
+    pearl_ones = [e for e in examples if "pearl" in e["classes"]]
+    assert len(stone_only) == 3 and len(pearl_ones) == 3
+    text = lambda e: f"{e['p1']}\n\n{e['p2']}"
+    stone_prompt = generator.build_prompt(STONE_ONLY)
+    assert marker in stone_prompt and all(text(e) in stone_prompt for e in stone_only)
+    assert not any(text(e) in stone_prompt for e in pearl_ones)
+    for product in (PEARL, MIXED):
+        prompt = generator.build_prompt(product)
+        assert all(text(e) in prompt for e in pearl_ones) and not any(text(e) in prompt for e in stone_only)
+
+
+def test_stone_examples_have_no_pearl_wording_and_follow_the_intro_shape(generator):
+    for example in (e for e in load_examples()["intro"] if e["classes"] == ["stone"]):
+        full = f"{example['p1']}\n\n{example['p2']}"
+        assert generator.find_wording_violations(STONE_ONLY, full) == [] and generator.find_banned(full) == []
+        assert example["p2"].endswith(" ✨") and generator.ensure_ending(full) == full
+
+
+def test_concrete_rule_is_gone_and_cliches_stay_banned(generator):
+    for product in (PEARL, MIXED, STONE_ONLY):
+        assert "concrete" not in generator.build_prompt(product)
+    for phrase in ("yalınlığını taşır", "bütünlük sunan", "duruş sergiler"):
+        assert ("cliche", phrase) in generator.find_banned(f"Bu parça {phrase}.")
+
+
+def test_material_wording_rules_only_for_the_products_materials(generator):
+    prompt = generator.build_prompt(made_of("Sedef", "Hematit"))
+    assert "- Sedef: Call it 'sedef', never 'taş'" in prompt and "- Hematit: Call it 'hematit taşları'" in prompt
+    assert "Akuamarin:" not in prompt
+    assert "Material wording:" not in generator.build_prompt(PEARL)
+
+
+@pytest.mark.parametrize(
+    ("stones", "text", "phrases"),
+    [
+        (["Sedef"], "Sedef taşları ışıltılı.", ["sedef taş"]),
+        (["Sedef"], "Sedef parçaları ışıltılı.", []),
+        (["Hematit"], "Doğal hematit taşları.", ["doğal hematit"]),
+        (["Hematit"], "Hematit taşları metalik bir görünüm verir.", []),
+        (["Akuamarin"], "Doğal akuamarin taşlarıyla.", ["doğal akuamarin"]),
+        (["Akuamarin"], "Akuamarin taşlarıyla.", []),
+        (["Ametist"], "Doğal akuamarin taşlarıyla.", []),
+        (["Ametist"], "Doğal hematit taşları.", []),  # the rule belongs to products that contain the material
+        (["Ametist"], "İncinin parlaklığı.", ["inci"]),
+        (["Tatlı Su İncisi", "Ametist"], "Her inci farklıdır.", []),
+    ],
+)
+def test_wording_guard(generator, stones, text, phrases):
+    assert [p for _, p in generator.find_wording_violations(made_of(*stones), text)] == phrases
+
+
+class SequenceWriter:
+    def __init__(self, *texts: str) -> None:
+        self.texts, self.prompts = list(texts), []
+
+    def write_intro(self, product, prompt):
+        self.prompts.append(prompt)
+        return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]
+
+
+def build(writer) -> SuggestionGenerator:
+    return SuggestionGenerator(
+        CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", writer, CONFIG_DIR / "examples.json",
+    )
+
+
+def test_wording_violation_is_regenerated_and_told_to_the_model():
+    writer = SequenceWriter("Doğal hematit taşları.\n\nÇok şık.", "Hematit taşları.\n\nÇok şık.")
+    draft = build(writer).generate(made_of("Hematit", pid=2))
+    assert len(writer.prompts) == 2 and "forbidden wording: doğal hematit" in writer.prompts[1]
+    assert draft.intro.startswith("Hematit taşları") and draft.banned_hits == []
+
+
+def test_stone_product_with_pearl_wording_retries_three_times_then_reports_it():
+    writer = SequenceWriter("İnci gibi parlar.")
+    draft = build(writer).generate(made_of("Ametist", pid=2))
+    assert len(writer.prompts) == 1 + 3
+    assert ("wording", "inci") in draft.banned_hits
+
+
+# --- stone meaning lines -------------------------------------------------------------------------
+
+def test_stone_meaning_line_format(generator):
+    assert generator.stone_meaning_lines(made_of("Ametist")) == [
+        "Taşın anlamı: Ametist, geleneksel olarak huzur ve sakinliğin simgesi olarak bilinir."
+    ]
+
+
+def test_sedef_uses_its_own_label(generator):
+    assert generator.stone_meaning_lines(made_of("Sedef")) == [
+        "Sedefin anlamı: Sedef, geleneksel olarak zarafet ve masumiyetin simgesi olarak bilinir."
+    ]
+
+
+def test_one_line_per_stone_in_attribute_order_without_the_pearl(generator):
+    lines = generator.stone_meaning_lines(made_of("Sitrin", "Tatlı Su İncisi", "Sedef", "pembe kuvars", "Sitrin"))
+    assert [line.split(",")[0].split(": ")[1] for line in lines] == ["Sitrin", "Sedef", "Pembe Kuvars"]
+    assert lines[1].startswith("Sedefin anlamı:") and lines[0].startswith("Taşın anlamı:")
+
+
+def test_pearl_only_product_has_no_meaning_lines(generator):
+    assert generator.stone_meaning_lines(PEARL) == []
+    draft = generator.generate(PEARL)
+    assert "anlamı" not in draft.full_text
+
+
+def test_every_configured_stone_has_a_line_and_no_pearl_entry(generator):
+    from eyla.generator import _load_json
+
+    meanings = _load_json(CONFIG_DIR / "stone_meanings.json")["meanings"]
+    assert "Tatlı Su İncisi" not in meanings and len(meanings) == 11
+    for stone in meanings:
+        assert len(generator.stone_meaning_lines(made_of(stone))) == 1
+
+
+def test_meaning_lines_are_added_after_the_intro_by_code(generator):
+    draft = generator.generate(made_of("Ametist", "Hematit", pid=3))
+    text = draft.full_text
+    assert text.index(draft.intro) < text.index("Taşın anlamı: Ametist") < text.index("Taşın anlamı: Hematit") < text.index("Materyal:")
+    assert generator.find_banned(text) == []
+
+
+def test_mixed_product_gets_meanings_for_its_stones_only(generator):
+    text = generator.generate(made_of("Tatlı Su İncisi", "Sedef", pid=4)).full_text
+    assert text.count("anlamı:") == 1 and "Sedefin anlamı: Sedef," in text
+
+
+def test_the_model_is_not_given_meanings_and_is_told_not_to_write_them(generator):
+    prompt = generator.build_prompt(made_of("Ametist"))
+    assert "Stone meanings" not in prompt and "huzur ve sakinliğin" not in prompt
+    assert "Never write what a stone means" in prompt and "never say şifa, enerji, negatif, iyileştir" in prompt
+
+
+@pytest.mark.parametrize("word", ["şifa", "Enerjisi", "negatif", "iyileştirici"])
+def test_health_and_energy_claims_are_banned_and_regenerated(generator, word):
+    assert generator.find_banned(f"Bu taş {word} verir.")
+    writer = SequenceWriter(f"Bu taş {word} verir.\n\nÇok şık.", "Zarif bir parça.\n\nÇok şık.")
+    draft = build(writer).generate(made_of("Ametist", pid=5))
+    assert len(writer.prompts) == 2 and draft.intro.startswith("Zarif") and draft.banned_hits == []
+
+
+# --- series name and set structure ---------------------------------------------------------------
+
+def named(name: str, *stones: str) -> Product:
+    return made_of(*stones).model_copy(update={"name": name})
+
+
+def test_series_rule_only_when_the_title_has_a_series(generator):
+    prompt = generator.build_prompt(named("Eylora Serisi Bileklik", "Ametist"))
+    assert "series_name: The product name contains the series name 'Eylora Serisi'" in prompt
+    assert "series_name" not in generator.build_prompt(named("Ametist Bileklik", "Ametist"))
+
+
+@pytest.mark.parametrize(
+    ("title", "found"),
+    [
+        ("Eylora Serisi İnci Set", ["set"]),
+        ("İkili Bileklik", ["ikili"]),
+        ("Çift Sıra İnci Kolye", ["çift sıra"]),
+        ("Kolye & Bileklik Seti", ["set", "kolye & bileklik"]),
+        ("Kolye&Bileklik", ["kolye & bileklik"]),
+        ("Eylora Serisi Bileklik", []),
+        ("Offset Bileklik", []),
+    ],
+)
+def test_structure_words(generator, title, found):
+    assert sorted(generator.structure_words(named(title))) == sorted(found)
+
+
+@pytest.mark.parametrize("stones", [["Tatlı Su İncisi"], ["Ametist"], ["Tatlı Su İncisi", "Ametist"]])
+def test_structure_rule_is_in_every_class(generator, stones):
+    prompt = generator.build_prompt(named("Eylora Serisi Çift Sıra Set", *stones))
+    assert "structure: The product name marks the structure (set, çift sıra)" in prompt
+    assert "structure:" not in generator.build_prompt(named("Eylora Serisi Bileklik", *stones))
+
+
+# --- ending symbol spacing and color rule --------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Zarif bir parça yakalar.✨", "Zarif bir parça yakalar. ✨"),
+        ("Zarif bir parça yakalar.  ✨", "Zarif bir parça yakalar. ✨"),
+        ("Zarif bir parça yakalar. ✨", "Zarif bir parça yakalar. ✨"),
+        ("Zarif bir parça yakalar. ✨\n", "Zarif bir parça yakalar. ✨"),
+        ("Zarif bir parça yakalar.", "Zarif bir parça yakalar. ✨"),
+        ("İlk.\n\nİkinci.✨", "İlk.\n\nİkinci. ✨"),
+    ],
+)
+def test_ensure_ending_puts_exactly_one_space_before_the_symbol(generator, text, expected):
+    assert generator.ensure_ending(text) == expected
+
+
+def test_ensure_ending_spacing_applies_to_the_generated_intro():
+    draft = build(SequenceWriter("Bir.\n\nİki.✨")).generate(made_of("Ametist", pid=6))
+    assert draft.intro.endswith("İki. ✨")
+
+
+@pytest.mark.parametrize("stones", [["Tatlı Su İncisi"], ["Ametist"], ["Tatlı Su İncisi", "Ametist"]])
+def test_color_rule_and_reminder_are_in_every_prompt(generator, stones):
+    prompt = generator.build_prompt(made_of(*stones))
+    assert "- no_colors: Never mention colors or tones" in prompt
+    assert prompt.index("do not mention any color or tone") > prompt.rfind("Example") if "Example 1" in prompt else True
+    assert prompt.index("do not mention any color or tone") < prompt.index("Product:")
+
+
+def test_stone_prompt_no_longer_asks_for_color_and_tone(generator):
+    assert "color, tone" not in generator.build_prompt(STONE_ONLY)
+
+
+# --- "tasarla" with stones or pearls as the object ----------------------------------------------
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Taşlarını tasarlayıp elde dizdik.",
+        "İncileri tasarladık.",
+        "Hematit taşlarını özenle tasarlayarak hazırladık.",
+        "Bu taşları tasarladık.",
+        "Sedefi tasarlıyoruz.",
+        "Pembe kuvars taşını tasarlamak zaman aldı.",
+        "İNCİLERİ TASARLADIK.",
+    ],
+)
+def test_designing_the_stones_or_pearls_is_false_craft(generator, text):
+    hits = generator.find_banned(text)
+    assert hits and all(group == "false_craft" for group, _ in hits)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bu tasarım, taşların doğal dokusunu öne çıkarır.",
+        "Bu bileklik elde özenle tasarlandı.",
+        "Bileklik, gerçek tatlı su incisi taneleriyle elde özenle tasarlandı.",
+        "Taşlarının parlaklığıyla tasarlandı.",
+        "Taşlarının parlaklığı tasarlanmış bir bütün.",
+        "Biz tasarlarız ve taşları tek tek elde dizeriz.",
+        "Kolyeyi ve bilekliği tasarladık.",
+        "Taşları elde dizip bu bileği tasarladık.",
+    ],
+)
+def test_designing_the_piece_is_still_allowed(generator, text):
+    assert generator.find_banned(text) == []
+
+
+def test_design_of_stones_is_regenerated_and_told_to_the_model():
+    writer = SequenceWriter("Taşlarını tasarlayıp diziyoruz.\n\nÇok şık.", "Taşları tek tek diziyoruz.\n\nÇok şık.")
+    draft = build(writer).generate(made_of("Ametist", pid=7))
+    assert len(writer.prompts) == 2 and "taşlarını tasarlayıp" in writer.prompts[1].split("previous attempt")[1]
+    assert draft.banned_hits == []
+
+
+def test_prompt_tells_the_model_design_is_for_the_piece_only(generator):
+    assert "never to the stones or pearls" in generator.build_prompt(PEARL)

@@ -21,6 +21,8 @@ class FakeIntroWriter:
     """Stand-in for the LLM: returns a fixed sentence, deliberately without the closing symbol."""
 
     def write_intro(self, product: Product, prompt: str) -> str:
+        if "Tatlı Su İncisi" not in product.stone_types:  # no pearl wording for stone-only products
+            return "Zarif tonları ve sade çizgisiyle, günlük kullanıma uygun bir tasarım."
         return "Doğanın her inciye verdiği farklı dokunuşla, günlük kullanıma uygun zarif bir tasarım."
 
 
@@ -59,25 +61,40 @@ class SuggestionGenerator:
         intro_writer: IntroWriter,
         examples_path: Path | None = None,
         short_path: Path | None = None,
+        meanings_path: Path | None = None,
     ) -> None:
         self._template: dict[str, Any] = _load_json(template_path)
         self._examples: dict[str, list[Any]] = _load_json(examples_path) if examples_path else {}
         banned: dict[str, list[str]] = _load_json(banned_path)
         # "allowed" is not a banned group: it lists words that merely start like a banned phrase.
         self._allowed = tuple(fold(word) for word in banned.pop("allowed", []))
+        # "false_craft_design" is a pattern, not a phrase group: "tasarla" with stones or pearls as its object.
+        self._design = self._design_pattern(banned.pop("false_craft_design", None))
         self._banned = banned
         self._intro_writer = intro_writer
         self._short = ShortDescriptionBuilder(short_path or template_path.parent / "short_description.json")
+        self._meanings: dict[str, Any] = _load_json(meanings_path or template_path.parent / "stone_meanings.json")
 
     @property
     def model(self) -> str | None:
         """The model name of the intro writer, when it has one (fakes do not)."""
         return getattr(self._intro_writer, "model", None)
 
-    def _stone_meaning_lines(self) -> list[str]:
-        meanings = self._template["stone_meanings"]
-        lines = [f"- {stone}: {meaning}" for stone, meaning in meanings.items()]
-        return lines or ["- (none; do not mention stone meanings)"]
+    def stone_meaning_lines(self, product: Product) -> list[str]:
+        """Fixed meaning line per stone in stone_types (pearls and stones without an entry are skipped).
+
+        The LLM never writes these: the text comes only from stone_meanings.json.
+        """
+        known = {fold(stone): stone for stone in self._meanings["meanings"]}
+        stones = dict.fromkeys(known[f] for raw in product.stone_types if (f := fold(raw)) in known)
+        return [
+            self._meanings["format"].format(
+                label=self._meanings["labels"].get(stone, self._meanings["default_label"]),
+                stone=stone,
+                meaning=self._meanings["meanings"][stone],
+            )
+            for stone in stones
+        ]
 
     def _product_lines(self, product: Product) -> list[str]:
         lines = ["Product:", f"- name: {product.name}"]
@@ -86,9 +103,74 @@ class SuggestionGenerator:
                 lines.append(f"- {field}: {', '.join(values)}")
         return lines
 
-    def _example_lines(self, kind: str) -> list[str]:
-        """Few-shot examples of one kind (only "intro" exists); empty when none are configured."""
-        examples = self._examples.get(kind, [])
+    def material_class(self, product: Product) -> str:
+        """"pearl", "stone" or "mixed"."""
+        return self._short.material_class(product)
+
+    def _intro_rules(self, product: Product) -> dict[str, str]:
+        """The intro rules for the product's material class: a null in the class rules removes a rule."""
+        rules: dict[str, str | None] = {**self._template["intro_rules"]}
+        rules.update(self._template.get("intro_class_rules", {}).get(self.material_class(product), {}))
+        conditional = self._template["intro_conditional_rules"]
+        if series := self.series_name(product):
+            rules["series_name"] = conditional["series_name"].format(series=series)
+        if structure := self.structure_words(product):
+            rules["structure"] = conditional["structure"].format(structure=", ".join(structure))
+        return {key: value for key, value in rules.items() if value is not None}
+
+    @staticmethod
+    def series_name(product: Product) -> str:
+        """"Eylora Serisi" from a title like "Eylora Serisi Bileklik"; "" when there is none."""
+        match = re.search(r"(?<!\w)\w+\s+Serisi(?!\w)", product.name, flags=re.IGNORECASE)
+        return match.group() if match else ""
+
+    def structure_words(self, product: Product) -> list[str]:
+        """Structure keywords (set, ikili, çift sıra, kolye & bileklik) found in the product title."""
+        title = fold(product.name)
+        return [
+            word
+            for word in self._template.get("structure_keywords", [])
+            if re.search(rf"(?<!\w){r'\s*'.join(map(re.escape, fold(word).split()))}", title)
+        ]
+
+    def _material_wording(self, product: Product) -> dict[str, dict[str, Any]]:
+        """Wording rules of the materials this product is made of."""
+        owned = {fold(raw) for raw in product.stone_types}
+        return {m: r for m, r in self._template.get("material_wording", {}).items() if fold(m) in owned}
+
+    def _wording_lines(self, product: Product) -> list[str]:
+        rules = self._material_wording(product)
+        return ["", "Material wording:", *(f"- {m}: {r['rule']}" for m, r in rules.items())] if rules else []
+
+    def find_wording_violations(self, product: Product, text: str) -> list[tuple[str, str]]:
+        """(group, phrase) for forbidden wording: the product's material rules, and for a stone-only
+        product any pearl wording. Matched like banned phrases (word start, suffixes allowed)."""
+        folded = fold(text)
+        found = [
+            ("wording", phrase)
+            for rule in self._material_wording(product).values()
+            for phrase in rule["forbidden"]
+            if self._has_banned_match(folded, fold(phrase))
+        ]
+        for phrase in self._template.get("class_forbidden", {}).get(self.material_class(product), []):
+            if self._has_banned_match(folded, fold(phrase)):
+                found.append(("wording", phrase))
+        return found
+
+    def _intro_problems(self, product: Product) -> Callable[[str], list[str]]:
+        def problems(text: str) -> list[str]:
+            wording = sorted({phrase for _, phrase in self.find_wording_violations(product, text)})
+            return self._banned_phrases_in(text) + [f"forbidden wording: {phrase}" for phrase in wording]
+
+        return problems
+
+    def _example_lines(self, kind: str, material_class: str) -> list[str]:
+        """Few-shot examples of one kind (only "intro" exists) for a material class: an example is
+        used only for the classes in its "classes" list. Empty when none match."""
+        examples = [
+            e for e in self._examples.get(kind, [])
+            if not isinstance(e, dict) or material_class in e.get("classes", ["pearl", "mixed", "stone"])
+        ]
         if not examples:
             return []
         texts = [f"{e['p1']}\n\n{e['p2']}" if isinstance(e, dict) else e for e in examples]
@@ -135,18 +217,18 @@ class SuggestionGenerator:
 
     def build_prompt(self, product: Product, avoid: list[str] | None = None) -> str:
         """The instruction the LLM will receive: intro rules plus the product's facts."""
-        rules = self._template["intro_rules"]
+        rules = self._intro_rules(product)
         lines = [
             "Write the intro paragraph of a Turkish product description for a handmade jewelry piece.",
             "",
             "Rules:",
             *(f"- {key}: {value}" for key, value in rules.items()),
-            "",
-            "Stone meanings:",
-            *self._stone_meaning_lines(),
+            *self._wording_lines(product),
             *self._fact_lines(),
             *self._banned_lines(avoid),
-            *self._example_lines("intro"),
+            *self._example_lines("intro", self.material_class(product)),
+            "",
+            self._template["color_reminder"],
             "",
             *self._product_lines(product),
         ]
@@ -172,10 +254,10 @@ class SuggestionGenerator:
         ]
 
     def ensure_ending(self, text: str, symbol: str | None = None) -> str:
-        """Append the closing symbol (the intro's by default) if the text does not end with it."""
+        """End the text with the closing symbol (the intro's by default), preceded by exactly one space."""
         symbol = symbol or self._template["intro_rules"]["must_end_with"]
-        text = text.rstrip()
-        return text if text.endswith(symbol) else f"{text} {symbol}"
+        text = text.rstrip().removesuffix(symbol).rstrip()
+        return f"{text} {symbol}" if text else symbol
 
     def find_banned(self, text: str) -> list[tuple[str, str]]:
         """Return (group, phrase) for every banned phrase in the text, ignoring case.
@@ -186,12 +268,31 @@ class SuggestionGenerator:
         the word it starts begins with an allowed entry ("kusursuz").
         """
         folded = fold(text)
-        return [
+        found = [
             (group, phrase)
             for group, phrases in self._banned.items()
             for phrase in phrases
             if self._has_banned_match(folded, fold(phrase))
         ]
+        if self._design:
+            found += [("false_craft", match.group()) for match in self._design.finditer(folded)]
+        return found
+
+    @staticmethod
+    def _design_pattern(cfg: dict[str, Any] | None) -> re.Pattern[str] | None:
+        """<material word in the accusative> (up to N words) <any form of the verb>, on folded text.
+
+        The object noun may carry -lar/-ler, a possessive -ın/-in/-un/-ün and the accusative -ı/-i/-u/-ü
+        (taşları, taşlarını, incileri, inciyi); the genitive (taşlarının) and the instrumental
+        (taşlarıyla) are not objects, and "tasarım" is not the verb, so "bu tasarım" stays allowed.
+        """
+        if not cfg:
+            return None
+        objects = "|".join(re.escape(fold(o)) for o in cfg["objects"])
+        verb = re.escape(fold(cfg["verb"]))
+        return re.compile(
+            rf"(?<!\w)(?:{objects})(?:lar|ler)?(?:[ıiuü]n)?(?:[ıiuü]|y[ıi])(?!\w)\s+(?:\w+\s+){{0,{cfg['max_words_between']}}}{verb}\w*"
+        )
 
     @staticmethod
     def _stem_pattern(folded_phrase: str) -> str:
@@ -213,13 +314,14 @@ class SuggestionGenerator:
         intro = self.ensure_ending(
             self._write_checked(
                 lambda avoid: self._intro_writer.write_intro(product, self.build_prompt(product, avoid)),
-                self._banned_phrases_in,
+                self._intro_problems(product),
             )
         )
         specs = self.build_specs(product)
         fixed = self._template["fixed_text"]
         blocks = {
             "intro": intro,
+            "stone_meanings": "\n".join(self.stone_meaning_lines(product)),
             "specs": "\n".join(specs),
             "care": "\n".join([fixed["care_title"], *(f"• {line}" for line in fixed["care"])]),
             "packaging": fixed["packaging"],
@@ -238,5 +340,8 @@ class SuggestionGenerator:
             full_text=full_text,
             short_description=short_description,
             short_template_id=short_template_id,
-            banned_hits=self.find_banned(f"{full_text}\n\n{short_description}"),
+            banned_hits=[
+                *self.find_banned(f"{full_text}\n\n{short_description}"),
+                *self.find_wording_violations(product, intro),
+            ],
         )
