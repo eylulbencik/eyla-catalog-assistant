@@ -128,7 +128,13 @@ def test_offline_prints_one_readable_error_and_exits_1(cli, capsys, monkeypatch,
 
 def _marked(pid, provider, description, current):
     import json
-    marker = {"description": description, "short_description": "kısa", "provider": provider, "model": "m"}
+    marker = {
+        "description": description, "short_description": "kısa",
+        "fields": {
+            "description": {"provider": provider, "model": "m"},
+            "short_description": {"provider": "template", "model": "any-2"},
+        },
+    }
     return PRODUCT.model_copy(update={
         "id": pid, "name": f"P{pid}", "description": current, "short_description": "kısa",
         "eyla_generated": json.dumps(marker),
@@ -152,9 +158,10 @@ def test_edits_prints_table_and_writes_csv(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("sys.argv", ["eyla", "edits", "--csv", str(tmp_path / "e.csv")])
     eyla.main()
     out = capsys.readouterr().out
-    assert "P1" in out and "P2" in out and "gemini" in out and "By provider" in out
+    assert "P1" in out and "P2" in out and "gemini" in out and "By field and provider" in out
     rows = (tmp_path / "e.csv").read_text().splitlines()
-    assert len(rows) == 3 and rows[0].startswith("id,name,status,provider")
+    assert len(rows) == 3 and rows[0].startswith("id,name,status,generated_at,description_provider")
+    assert "template" in out and "description" in out and "short_description" in out
 
 
 def test_edits_show_prints_word_diff(monkeypatch, capsys):

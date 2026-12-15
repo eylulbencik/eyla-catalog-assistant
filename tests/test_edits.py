@@ -1,7 +1,7 @@
 import json
 
 from eyla.edits import (
-    FIELDS, analyze_product, compare_field, normalize, parse_marker, summarize, summarize_by_provider, word_diff,
+    FIELDS, LEGACY_PROVIDER, analyze_product, compare_field, normalize, parse_marker, summarize, summarize_by_field_provider, word_diff,
 )
 from eyla.models import Product
 
@@ -53,6 +53,9 @@ def test_word_diff_segments():
 def test_parse_marker_rejects_garbage():
     assert parse_marker("not json") is None and parse_marker("[1]") is None
     assert parse_marker('{"provider": "groq", "n": 3}') == {"provider": "groq"}
+    assert parse_marker('{"fields": {"description": {"provider": "groq", "model": 3}, "x": 1}}') == {
+        "fields": {"description": {"provider": "groq"}}
+    }
 
 
 def test_analyze_product_without_marker_is_none():
@@ -60,26 +63,63 @@ def test_analyze_product_without_marker_is_none():
     assert analyze_product(Product.model_validate({**make_product().model_dump(), "eyla_generated": "oops"})) is None
 
 
-def test_analyze_product_compares_each_field():
-    marker = {"description": "<p>bir iki</p>", "short_description": "<p>kısa</p>", "provider": "groq", "model": "m"}
-    e = analyze_product(make_product(description="<p>bir üç</p>", short="kısa", marker=marker))
-    assert e.provider == "groq" and e.model == "m"
-    assert not e.fields["description"].unchanged and e.fields["short_description"].unchanged
-    assert not e.unchanged
+def new_marker(provider="groq", model="m", template="any-2", **kw):
+    return {
+        "description": "<p>bir iki</p>", "short_description": "<p>kısa</p>", "generated_at": "2026-12-13T09:30:05Z",
+        "fields": {
+            "description": {"provider": provider, "model": model},
+            "short_description": {"provider": "template", "model": template},
+        },
+        **kw,
+    }
 
 
-def test_summary_overall_and_by_provider():
-    def edit(pid, provider, desc):
-        marker = {"description": "bir iki", "short_description": "kısa", "provider": provider}
-        return analyze_product(make_product(pid, description=desc, short="kısa", marker=marker))
+def test_analyze_product_compares_each_field_with_its_own_provider():
+    e = analyze_product(make_product(description="<p>bir üç</p>", short="kısa", marker=new_marker()))
+    d, s = e.fields["description"], e.fields["short_description"]
+    assert (d.provider, d.model) == ("groq", "m") and (s.provider, s.model) == ("template", "any-2")
+    assert not d.unchanged and s.unchanged and not e.unchanged
 
-    edits = [edit(1, "gemini", "bir iki"), edit(2, "gemini", ""), edit(3, "groq", "bir iki")]
-    s = summarize(edits)
+
+def test_legacy_marker_gives_the_description_its_provider_and_the_short_one_unknown_legacy():
+    marker = {"description": "<p>bir iki</p>", "short_description": "<p>kısa</p>", "provider": "gemini", "model": "g"}
+    e = analyze_product(make_product(description="<p>bir iki</p>", short="kısa", marker=marker))
+    assert (e.fields["description"].provider, e.fields["description"].model) == ("gemini", "g")
+    assert (e.fields["short_description"].provider, e.fields["short_description"].model) == (LEGACY_PROVIDER, "")
+
+
+def test_marker_without_any_provider_is_unknown():
+    e = analyze_product(make_product(marker={"description": "a", "short_description": "b", "fields": {}}))
+    assert {f.provider for f in e.fields.values()} == {"unknown"}
+
+
+def test_summary_overall():
+    def edit(pid, desc):
+        return analyze_product(make_product(pid, description=desc, short="kısa", marker=new_marker(description="bir iki")))
+
+    s = summarize([edit(1, "bir iki"), edit(2, ""), edit(3, "bir iki")])
     assert s.count == 3 and round(s.unchanged_pct, 1) == 66.7
     assert round(s.avg_edit_rate["description"], 3) == round(1 / 3, 3)
     assert s.avg_edit_rate["short_description"] == 0
-    by = summarize_by_provider(edits)
-    assert list(by) == ["gemini", "groq"] and by["gemini"].count == 2 and by["gemini"].unchanged_pct == 50
+
+
+def test_edits_group_by_field_and_provider_including_legacy():
+    def edit(pid, provider, desc, legacy=False):
+        marker = new_marker(provider, description="bir iki")
+        if legacy:
+            marker = {"description": "bir iki", "short_description": "kısa", "provider": provider}
+        return analyze_product(make_product(pid, description=desc, short="kısa", marker=marker))
+
+    edits = [edit(1, "gemini", "bir iki"), edit(2, "gemini", ""), edit(3, "groq", "bir iki"), edit(4, "gemini", "bir iki", legacy=True)]
+    by = summarize_by_field_provider(edits)
+    assert list(by) == [
+        ("description", "gemini"), ("description", "groq"),
+        ("short_description", "template"), ("short_description", LEGACY_PROVIDER),
+    ]
+    assert by[("description", "gemini")].count == 3 and round(by[("description", "gemini")].unchanged_pct, 1) == 66.7
+    assert by[("description", "groq")].count == 1
+    assert by[("short_description", "template")].count == 3 and by[("short_description", LEGACY_PROVIDER)].count == 1
+    assert by[("short_description", "template")].avg_edit_rate == 0
 
 
 def test_summary_of_nothing():

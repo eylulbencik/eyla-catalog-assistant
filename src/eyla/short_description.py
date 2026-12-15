@@ -85,12 +85,19 @@ class ShortDescriptionBuilder:
 
     def build(self, product: Product) -> str:
         """The sentence (without the closing symbol). Raises UnsupportedProduct."""
+        return self.build_with_id(product)[0]
+
+    def build_with_id(self, product: Product) -> tuple[str, str]:
+        """(sentence, template id) such as "any-2" or "pearl-0" (0-based position in its list)."""
         kind = self.product_type(product)
         terms = self.materials(product)
         shape = self.shape(product) if self._cfg["pearl_term"] in terms else ""
         templates = self.eligible_templates(terms)
         pairs = self._cfg["adjective_pairs"]
-        template = templates[product.id % len(templates)]
+        index = product.id % len(templates)
+        template = templates[index]
+        any_count = len(self._cfg["templates_any"])
+        template_id = f"any-{index}" if index < any_count else f"pearl-{index - any_count}"
         adjective = pairs[(product.id // len(templates)) % len(pairs)]
         sentence = template.format(
             mat_from=self._material_phrase(terms, "from", shape),
@@ -98,4 +105,4 @@ class ShortDescriptionBuilder:
             shape=f"{shape} " if shape else "",
             type=kind, adj=adjective, **self._cfg["types"][kind],
         )
-        return capitalize_tr(sentence)
+        return capitalize_tr(sentence), template_id

@@ -13,7 +13,7 @@ from eyla.apply import Outcome, apply_description
 from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
-from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, ProductEdit, Summary, analyze_product, csv_row, normalize, summarize, summarize_by_provider, word_diff
+from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, FieldSummary, ProductEdit, Summary, analyze_product, csv_row, normalize, summarize, summarize_by_field_provider, word_diff
 from eyla.compare import compare_models, render_comparison
 from eyla.fallback import FallbackGenerator, build_providers
 from eyla.gemini_writer import GeminiIntroWriter
@@ -281,6 +281,15 @@ def _summary_table(title: str, rows: dict[str, Summary]) -> Table:
     return table
 
 
+def _field_provider_table(rows: dict[tuple[str, str], FieldSummary]) -> Table:
+    table = Table(title="By field and provider")
+    for column in ("Field", "Provider", "Count", "Unchanged", "Avg edit"):
+        table.add_column(column)
+    for (field, provider), s in rows.items():
+        table.add_row(field, provider, str(s.count), f"{s.unchanged_pct:.1f}%", _pct(s.avg_edit_rate))
+    return table
+
+
 def _edits(args: list[str]) -> None:
     """Measure how much humans edited the generated texts. Read-only."""
     console = Console()
@@ -314,11 +323,11 @@ def _edits(args: list[str]) -> None:
         return
 
     table = Table(title=f"Edited generated texts ({len(edits)})")
-    for column in ("ID", "Name", "Status", "Provider", "Desc edit", "Short edit"):
+    for column in ("ID", "Name", "Status", "Desc provider", "Short provider", "Desc edit", "Short edit"):
         table.add_column(column)
     for e in edits:
         table.add_row(
-            str(e.id), e.name, e.status, e.provider,
+            str(e.id), e.name, e.status, e.fields["description"].provider, e.fields["short_description"].provider,
             _pct(e.fields["description"].edit_rate), _pct(e.fields["short_description"].edit_rate),
         )
     console.print(table)
@@ -326,7 +335,7 @@ def _edits(args: list[str]) -> None:
         console.print("No products with an _eyla_generated marker.")
         return
     console.print(_summary_table("Summary", {"all": summarize(edits)}))
-    console.print(_summary_table("By provider", summarize_by_provider(edits)))
+    console.print(_field_provider_table(summarize_by_field_provider(edits)))
 
     if csv_arg is not None:
         path = Path(csv_arg) if csv_arg else EDITS_CSV
@@ -342,13 +351,13 @@ def _show_diff(console: Console, product: Product, edit: ProductEdit) -> None:
     """Colored word diff, generated -> current: removed red, added green."""
     marker = json.loads(product.eyla_generated or "{}")
     current = {"description": product.description, "short_description": product.short_description}
-    console.print(f"[bold]#{product.id} {product.name}[/bold] ({edit.provider})", highlight=False)
+    console.print(f"[bold]#{product.id} {product.name}[/bold]", highlight=False)
     for field in FIELDS:
         text = Text()
         for kind, words in word_diff(normalize(marker.get(field, "")), normalize(current[field])):
             style = {"removed": "red strike", "added": "green"}.get(kind, "")
             text.append(words + " ", style=style)
-        console.print(Panel(text, title=f"{field}: {_pct(edit.fields[field].edit_rate)} edited"))
+        console.print(Panel(text, title=f"{field} ({edit.fields[field].provider}): {_pct(edit.fields[field].edit_rate)} edited"))
 
 
 def main() -> None:

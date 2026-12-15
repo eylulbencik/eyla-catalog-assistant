@@ -5,14 +5,16 @@ import html
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from statistics import fmean
+from typing import Any
 
 from eyla.models import Product
 
 MARKER_KEY = "_eyla_generated"
 FIELDS = ("description", "short_description")
 UNKNOWN_PROVIDER = "unknown"
+LEGACY_PROVIDER = "unknown-legacy"  # short_description of old markers: one provider was stored for all fields
 
 _BLOCK_TAG = re.compile(r"</?(?:p|br|div|li|ul|ol|h[1-6])\b[^>]*>", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]*>")
@@ -46,6 +48,8 @@ class FieldEdit:
     unchanged: bool
     words_added: int
     words_removed: int
+    provider: str = ""
+    model: str = ""
 
 
 def compare_field(generated: str, current: str) -> FieldEdit:
@@ -67,8 +71,6 @@ class ProductEdit:
     id: int
     name: str
     status: str
-    provider: str
-    model: str
     generated_at: str
     fields: dict[str, FieldEdit]
 
@@ -77,15 +79,38 @@ class ProductEdit:
         return all(f.unchanged for f in self.fields.values())
 
 
-def parse_marker(raw: str) -> dict[str, str] | None:
-    """The marker's JSON object with string values, or None when it is not one."""
+def parse_marker(raw: str) -> dict[str, Any] | None:
+    """The marker's JSON object, or None when it is not one.
+
+    Keeps string values, plus `fields` ({field: {"provider": str, "model": str}}) when it is well formed.
+    """
     try:
         data = json.loads(raw)
     except ValueError:
         return None
     if not isinstance(data, dict):
         return None
-    return {k: v for k, v in data.items() if isinstance(v, str)}
+    marker: dict[str, Any] = {k: v for k, v in data.items() if isinstance(v, str)}
+    if isinstance(data.get("fields"), dict):
+        marker["fields"] = {
+            name: {k: v for k, v in info.items() if isinstance(v, str)}
+            for name, info in data["fields"].items() if isinstance(info, dict)
+        }
+    return marker
+
+
+def field_sources(marker: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    """(provider, model) per field. Old markers hold one provider for everything: it is kept for the
+    description, and the short description (a template, whatever the marker says) is `unknown-legacy`."""
+    if "fields" in marker:
+        return {
+            f: (marker["fields"].get(f, {}).get("provider") or UNKNOWN_PROVIDER, marker["fields"].get(f, {}).get("model", ""))
+            for f in FIELDS
+        }
+    return {
+        "description": (marker.get("provider") or UNKNOWN_PROVIDER, marker.get("model", "")),
+        "short_description": (LEGACY_PROVIDER, ""),
+    }
 
 
 def analyze_product(product: Product) -> ProductEdit | None:
@@ -93,11 +118,14 @@ def analyze_product(product: Product) -> ProductEdit | None:
     if product.eyla_generated is None or (marker := parse_marker(product.eyla_generated)) is None:
         return None
     current = {"description": product.description, "short_description": product.short_description}
+    sources = field_sources(marker)
     return ProductEdit(
         id=product.id, name=product.name, status=product.status,
-        provider=marker.get("provider") or UNKNOWN_PROVIDER,
-        model=marker.get("model", ""), generated_at=marker.get("generated_at", ""),
-        fields={f: compare_field(marker.get(f, ""), current[f]) for f in FIELDS},
+        generated_at=marker.get("generated_at", ""),
+        fields={
+            f: replace(compare_field(marker.get(f, ""), current[f]), provider=sources[f][0], model=sources[f][1])
+            for f in FIELDS
+        },
     )
 
 
@@ -118,26 +146,43 @@ def summarize(edits: list[ProductEdit]) -> Summary:
     )
 
 
-def summarize_by_provider(edits: list[ProductEdit]) -> dict[str, Summary]:
-    groups: dict[str, list[ProductEdit]] = defaultdict(list)
+@dataclass(frozen=True)
+class FieldSummary:
+    count: int
+    unchanged_pct: float
+    avg_edit_rate: float
+
+
+def summarize_by_field_provider(edits: list[ProductEdit]) -> dict[tuple[str, str], FieldSummary]:
+    """One row per (field, provider), in field order and then provider name."""
+    groups: dict[tuple[str, str], list[FieldEdit]] = defaultdict(list)
     for e in edits:
-        groups[e.provider].append(e)
-    return {provider: summarize(group) for provider, group in sorted(groups.items())}
+        for f in FIELDS:
+            groups[(f, e.fields[f].provider)].append(e.fields[f])
+    return {
+        key: FieldSummary(
+            count=len(group),
+            unchanged_pct=100 * sum(x.unchanged for x in group) / len(group),
+            avg_edit_rate=fmean(x.edit_rate for x in group),
+        )
+        for key, group in sorted(groups.items(), key=lambda kv: (FIELDS.index(kv[0][0]), kv[0][1]))
+    }
 
 
 CSV_COLUMNS = [
-    "id", "name", "status", "provider", "model", "generated_at",
-    *(f"{f}_{m}" for f in FIELDS for m in ("similarity", "edit_rate", "unchanged", "words_added", "words_removed")),
+    "id", "name", "status", "generated_at",
+    *(
+        f"{f}_{m}" for f in FIELDS
+        for m in ("provider", "model", "similarity", "edit_rate", "unchanged", "words_added", "words_removed")
+    ),
 ]
 
 
 def csv_row(e: ProductEdit) -> dict[str, object]:
-    row: dict[str, object] = {
-        "id": e.id, "name": e.name, "status": e.status, "provider": e.provider,
-        "model": e.model, "generated_at": e.generated_at,
-    }
+    row: dict[str, object] = {"id": e.id, "name": e.name, "status": e.status, "generated_at": e.generated_at}
     for f, edit in e.fields.items():
         row |= {
+            f"{f}_provider": edit.provider, f"{f}_model": edit.model,
             f"{f}_similarity": round(edit.similarity, 4), f"{f}_edit_rate": round(edit.edit_rate, 4),
             f"{f}_unchanged": edit.unchanged,
             f"{f}_words_added": edit.words_added, f"{f}_words_removed": edit.words_removed,

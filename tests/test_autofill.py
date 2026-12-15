@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -188,9 +189,15 @@ def test_meta_data_is_written_with_the_texts_in_one_call():
     pid, description, short, meta = client.writes[0]
     assert pid == 5 and description.startswith("<p>") and short.startswith("<p>")
     assert [m["key"] for m in meta] == [MARKER_KEY]
-    assert json.loads(meta[0]["value"]) == {
-        "description": description, "short_description": short,
-        "provider": "fake", "model": "test-model", "generated_at": "2026-12-13T09:30:05Z",
+    marker = json.loads(meta[0]["value"])
+    template_id = marker["fields"]["short_description"]["model"]
+    assert re.fullmatch(r"(any|pearl)-\d+", template_id)
+    assert marker == {
+        "description": description, "short_description": short, "generated_at": "2026-12-13T09:30:05Z",
+        "fields": {
+            "description": {"provider": "fake", "model": "test-model"},
+            "short_description": {"provider": "template", "model": template_id},
+        },
     }
     assert result.written == 1 and "Written 1 / skipped 0 / errors 0" in log
 

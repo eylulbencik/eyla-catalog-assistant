@@ -20,6 +20,7 @@ from eyla.short_description import UnsupportedProduct
 from eyla.woo_client import WooError
 
 MARKER_KEY = "_eyla_generated"
+TEMPLATE_PROVIDER = "template"  # short descriptions come from code templates, not an LLM
 DEFAULT_LIMIT = 10
 
 
@@ -160,8 +161,10 @@ def run_autofill(
             marker = {
                 "description": description,
                 "short_description": short_description,
-                "provider": generator.provider,
-                "model": generator.model,
+                "fields": {
+                    "description": {"provider": generator.provider, "model": generator.model},
+                    "short_description": {"provider": TEMPLATE_PROVIDER, "model": draft.short_template_id},
+                },
                 "generated_at": now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
             client.update_content(

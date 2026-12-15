@@ -40,6 +40,7 @@ class DescriptionDraft(BaseModel):
     specs: list[str]
     full_text: str
     short_description: str
+    short_template_id: str = ""  # which short_description.json template produced short_description
     banned_hits: list[tuple[str, str]]
 
 
@@ -208,7 +209,7 @@ class SuggestionGenerator:
 
     def generate(self, product: Product) -> DescriptionDraft:
         """Raises UnsupportedProduct (before any LLM call) when the short description cannot be built."""
-        sentence = self._short.build(product)
+        sentence, short_template_id = self._short.build_with_id(product)
         intro = self.ensure_ending(
             self._write_checked(
                 lambda avoid: self._intro_writer.write_intro(product, self.build_prompt(product, avoid)),
@@ -236,5 +237,6 @@ class SuggestionGenerator:
             specs=specs,
             full_text=full_text,
             short_description=short_description,
+            short_template_id=short_template_id,
             banned_hits=self.find_banned(f"{full_text}\n\n{short_description}"),
         )
