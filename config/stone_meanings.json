@@ -1,0 +1,20 @@
+{
+  "format": "{label}: {stone}, geleneksel olarak {meaning} simgesi olarak bilinir.",
+  "default_label": "Taşın anlamı",
+  "labels": {
+    "Sedef": "Sedefin anlamı"
+  },
+  "meanings": {
+    "Ametist": "huzur ve sakinliğin",
+    "Hematit": "koruma ve dengenin",
+    "Kuvars": "berraklık ve saflığın",
+    "Pembe Kuvars": "sevgi ve şefkatin",
+    "Sitrin": "neşe ve bolluğun",
+    "Akuamarin": "huzur ve denizin",
+    "Labradorit": "sezgi ve dönüşümün",
+    "Sedef": "zarafet ve masumiyetin",
+    "Obsidyen": "koruma ve gücün",
+    "Akik": "denge ve dayanıklılığın",
+    "Apatit": "ilham ve motivasyonun"
+  }
+}

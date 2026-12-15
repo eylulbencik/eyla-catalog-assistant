@@ -1,11 +1,33 @@
 {
   "sections": [
-    {"id": "intro", "source": "llm"},
-    {"id": "specs", "source": "attributes"},
-    {"id": "care", "source": "fixed"},
-    {"id": "styling_tip", "source": "fixed"},
-    {"id": "packaging", "source": "fixed"},
-    {"id": "shipping", "source": "fixed"}
+    {
+      "id": "intro",
+      "source": "llm"
+    },
+    {
+      "id": "stone_meanings",
+      "source": "fixed"
+    },
+    {
+      "id": "specs",
+      "source": "attributes"
+    },
+    {
+      "id": "care",
+      "source": "fixed"
+    },
+    {
+      "id": "styling_tip",
+      "source": "fixed"
+    },
+    {
+      "id": "packaging",
+      "source": "fixed"
+    },
+    {
+      "id": "shipping",
+      "source": "fixed"
+    }
   ],
   "intro_rules": {
     "format": "Exactly two paragraphs separated by one blank line.",
@@ -19,8 +41,62 @@
     "no_metal": "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro; they belong only in the specs.",
     "pearl_term_max_uses": 1,
     "variation_framing": "Describe differences between pearls as a gift of nature, never as a flaw.",
-    "stone_meanings": "Only from stone_meanings below, phrased as 'geleneksel olarak ... bilinir'.",
-    "craft_description": "Describe the craft only as designing and stringing by hand (tasarlamak, dizmek, el emeği); never as shaping, carving, polishing or processing the stones."
+    "no_meanings": "Never write what a stone means or symbolizes; a fixed meaning line is added after the intro by the system.",
+    "no_colors": "Never mention colors or tones (renk, ton, and any color word such as pembe, mavi, krem) unless that color word appears in the product title or attributes.",
+    "no_health_claims": "No health or energy claims about the materials: never say şifa, enerji, negatif, iyileştir.",
+    "craft_description": "Describe the craft only as designing and stringing by hand (tasarlamak, dizmek, el emeği); never as shaping, carving, polishing or processing the stones. Design applies to the piece itself ('bu tasarım'), never to the stones or pearls (never 'taşlarını tasarlayıp', 'incileri tasarladık')."
+  },
+  "color_reminder": "Reminder (applies even if the examples above do otherwise): do not mention any color or tone unless the color word appears in the product title or attributes below.",
+  "intro_conditional_rules": {
+    "series_name": "The product name contains the series name '{series}'. You may use it once, exactly as written; never write the full product name.",
+    "structure": "The product name marks the structure ({structure}). The intro must mention that it is a set or double-row piece."
+  },
+  "structure_keywords": [
+    "set",
+    "ikili",
+    "çift sıra",
+    "kolye & bileklik"
+  ],
+  "intro_class_rules": {
+    "pearl": {},
+    "mixed": {
+      "paragraph_2": "Exactly 1 sentence about the natural variation of the pearls only; it must end with the closing symbol.",
+      "stones": "Name the stones as they appear in the product data, but make no nature, formation or origin claim about them; the nature sentence is only about the pearls."
+    },
+    "stone": {
+      "paragraph_2": "Exactly 1 sentence about the look and design of the piece (shape, how it sits and combines with outfits; no colors unless allowed by no_colors); do not describe how the material formed or where it comes from; it must end with the closing symbol.",
+      "pearl_term": null,
+      "pearl_shape": null,
+      "pearl_term_max_uses": null,
+      "variation_framing": null,
+      "no_pearl_wording": "The product has no pearls: never use the word 'inci' or any pearl wording."
+    }
+  },
+  "class_forbidden": {
+    "stone": [
+      "inci"
+    ]
+  },
+  "material_wording": {
+    "Sedef": {
+      "rule": "Call it 'sedef', never 'taş' (not 'sedef taşı').",
+      "forbidden": [
+        "sedef taş",
+        "taş sedef"
+      ]
+    },
+    "Hematit": {
+      "rule": "Call it 'hematit taşları'; never call it 'doğal'.",
+      "forbidden": [
+        "doğal hematit"
+      ]
+    },
+    "Akuamarin": {
+      "rule": "Never call it 'doğal' ('doğal akuamarin' is wrong).",
+      "forbidden": [
+        "doğal akuamarin"
+      ]
+    }
   },
   "production_facts": [
     "İnciler ve doğal taşlar hazır olarak temin edilir; biz onları şekillendirmeyiz, kesmeyiz, işlemeyiz.",
@@ -28,7 +104,6 @@
     "Takıları tek bir kişi kendi eliyle yapar; usta, ustalar, ekip, çalışan, zanaatkâr yoktur.",
     "Anlatım 'biz' dilinde olabilir (ör. 'özenle tasarladık', 'elde dizdik')."
   ],
-  "stone_meanings": {},
   "craft_phrases": [
     "el işçiliğiyle özenle hazırlandı",
     "tek tek elde dizildi",

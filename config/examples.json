@@ -2,15 +2,48 @@
   "intro": [
     {
       "p1": "Bu bileklik, zarafeti ve sade şıklığı bir araya getiren gerçek tatlı su incisi taneleriyle elde özenle tasarlandı. Sade ve sofistike duruşuyla stilinizi her an kusursuz bir şekilde tamamlar.",
-      "p2": "Doğanın bir armağanı olan incilerin form ve tonlarındaki küçük farklılıklar, tasarımınızı tamamen size özel ve benzersiz kılar. ✨"
+      "p2": "Doğanın bir armağanı olan incilerin form ve tonlarındaki küçük farklılıklar, tasarımınızı tamamen size özel ve benzersiz kılar. ✨",
+      "classes": [
+        "pearl",
+        "mixed"
+      ]
     },
     {
       "p1": "Bu bileklik, zarafeti ve sadeliği yansıtan gerçek tatlı su incisi detaylarıyla el işçiliğiyle özenle tasarlandı.",
-      "p2": "Doğanın eşsiz bir armağanı olan incilerin her birindeki hafif form ve doku farklılıkları, bilekliğinizi tamamen size özel kılar. ✨"
+      "p2": "Doğanın eşsiz bir armağanı olan incilerin her birindeki hafif form ve doku farklılıkları, bilekliğinizi tamamen size özel kılar. ✨",
+      "classes": [
+        "pearl",
+        "mixed"
+      ]
     },
     {
       "p1": "Bu bileklik, özenle seçilen gerçek barok tatlı su incisi taneleriyle titiz bir el işçiliği sonucunda hazırlandı.",
-      "p2": "Doğanın zarif bir armağanı olan incilerin her birindeki kendine has form ve ton farklılıkları, tasarımınızı yalnızca size özel kılar. ✨"
+      "p2": "Doğanın zarif bir armağanı olan incilerin her birindeki kendine has form ve ton farklılıkları, tasarımınızı yalnızca size özel kılar. ✨",
+      "classes": [
+        "pearl",
+        "mixed"
+      ]
+    },
+    {
+      "classes": [
+        "stone"
+      ],
+      "p1": "Bu kolye, labradorit taşlarının mavi ve yeşil yansımalarıyla el emeğiyle hazırlandı. Işık her değiştiğinde taşın rengi de farklı görünür.",
+      "p2": "Sade çizgisiyle günlük kombinlerinize de özel günlerinize de eşlik eder ✨"
+    },
+    {
+      "classes": [
+        "stone"
+      ],
+      "p1": "Bu set, hematit taşlarını tek tek elde dizerek hazırladığımız bir kolye ve bileklik tasarımıdır. Parçaları ister bir arada ister ayrı ayrı rahatlıkla kullanabilirsiniz.",
+      "p2": "Minimal hatlarıyla sade tişörtlerden gömleklere kadar pek çok kıyafetle kolayca kombinlenir ✨"
+    },
+    {
+      "classes": [
+        "stone"
+      ],
+      "p1": "Bu bileklik, pembe kuvars taşlarının yumuşak tonlarıyla tek tek elde dizildi.",
+      "p2": "Bileğinizde hafif ve rahat duran, her gün takabileceğiniz bir parça ✨"
     }
   ]
 }

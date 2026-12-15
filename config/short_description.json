@@ -12,7 +12,7 @@
     "Sitrin": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
     "Kuvars": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
     "Pembe Kuvars": {"base": "doğal {x} taşları", "from": "doğal {x} taşlarından", "with": "doğal {x} taşlarıyla"},
-    "Mavi Kuvars": {"base": "{x} taşları", "from": "{x} taşlarından", "with": "{x} taşlarıyla"},
+    "Akuamarin": {"base": "{x} taşları", "from": "{x} taşlarından", "with": "{x} taşlarıyla"},
     "Hematit": {"base": "{x} taşları", "from": "{x} taşlarından", "with": "{x} taşlarıyla"},
     "Sedef": {"base": "sedef", "from": "sedeften", "with": "sedefle"}
   },
