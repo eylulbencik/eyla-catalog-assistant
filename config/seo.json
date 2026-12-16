@@ -1,0 +1,48 @@
+{
+  "brand": "Eyla Collection",
+  "title_max": 60,
+  "category_types": {
+    "İnci Bileklik": "bileklik",
+    "Doğal Taş Bileklik": "bileklik",
+    "Bileklik": "bileklik",
+    "İnci Kolye": "kolye",
+    "Doğal Taş Kolye": "kolye",
+    "Kolye": "kolye",
+    "İnci Set": "set",
+    "Doğal Taş Set": "set",
+    "Setler": "set",
+    "İnci Küpe": "küpe",
+    "Küpe": "küpe",
+    "Halhal": "halhal",
+    "Yüzük": "yüzük",
+    "Anahtarlık": "anahtarlık",
+    "Çanta Aksesuarı": "çanta aksesuarı"
+  },
+  "metadesc": {
+    "min_chars": 120,
+    "max_chars": 155,
+    "max_similarity_to_short": 0.8,
+    "keyphrase_start_within": 70,
+    "banned": ["teninizde", "serin", "hafif his", "hissettir"],
+    "rules": [
+      "One plain paragraph in Turkish, between 130 and 150 characters including spaces.",
+      "Use the focus keyphrase exactly once, written exactly as given (no suffixes added to its words).",
+      "The focus keyphrase must start within the first 70 characters.",
+      "Describe the look (shine, color, form, style) and where it fits (kombin, gün boyu, özel günler), like the examples. Never describe physical sensations (temperature, weight, touch) or the customer's feelings.",
+      "Use a warm tone like the examples, but never copy an example's closing phrase.",
+      "No emoji, no hashtags, no quotation marks.",
+      "Write a new text: do not copy or closely paraphrase the short description.",
+      "Never mention price, stock or delivery time.",
+      "Never mention colors or tones unless the color word appears in the product title or attributes.",
+      "No health or energy claims and no stone meanings."
+    ],
+    "examples": [
+      {"keyphrase": "hematit set", "classes": ["stone"], "text": "Özenle seçtiğimiz hematit taşları ile elde dizdiğimiz hematit set, parlak ve zamansız görünümüyle her kombine zarif bir dokunuş katar."},
+      {"keyphrase": "tatlı su incisi kolye", "classes": ["pearl", "mixed"], "text": "Gerçek tatlı su incileriyle elde dizdiğimiz tatlı su incisi kolye, her incinin kendine özgü ışıltısıyla boynunuzda doğal bir zarafet taşır."},
+      {"keyphrase": "pembe kuvars bileklik", "classes": ["stone"], "text": "Yumuşak pembe tonlarıyla pembe kuvars bileklik, günlük şıklığınıza romantik bir renk katar; size özel ölçüde elde hazırlanır."},
+      {"keyphrase": "tatlı su incisi bileklik", "classes": ["pearl", "mixed"], "text": "Barok formlu gerçek incilerle elde dizdiğimiz tatlı su incisi bileklik, her incinin kendine has hatlarıyla bileğinizde benzersiz bir şıklık yaratır."},
+      {"keyphrase": "hematit & tatlı su incisi set", "classes": ["mixed"], "text": "Gerçek tatlı su incileri ve hematit taşlarını bir araya getirdiğimiz hematit & tatlı su incisi set, ışıltı ile derinliği aynı tasarımda buluşturur."},
+      {"keyphrase": "ametist kolye", "classes": ["stone"], "text": "Mor tonlarının derinliğini taşıyan ametist kolye, elde tek tek dizilen taşlarıyla gün boyu üzerinizde zarif bir renk olarak kalır."}
+    ]
+  }
+}
