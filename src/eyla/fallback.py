@@ -34,10 +34,16 @@ class FallbackGenerator:
         return self._generators[0][1].build_prompt(product)
 
     def generate(self, product: Product) -> DescriptionDraft:
+        return self._first_working(lambda generator: generator.generate(product))
+
+    def generate_seo(self, product: Product) -> DescriptionDraft:
+        return self._first_working(lambda generator: generator.generate_seo(product))
+
+    def _first_working(self, write: Callable[[SuggestionGenerator], DescriptionDraft]) -> DescriptionDraft:
         failures: list[str] = []
         for index, (name, generator) in enumerate(self._generators):
             try:
-                draft = generator.generate(product)
+                draft = write(generator)
             except WriterError as e:
                 failures.append(f"{name}: {e}")
                 continue

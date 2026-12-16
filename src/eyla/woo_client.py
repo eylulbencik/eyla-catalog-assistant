@@ -15,7 +15,7 @@ class WooError(Exception):
 
 
 class WooClient:
-    """Client for the WooCommerce REST API. Reads via GET; the only write is update_content."""
+    """Client for the WooCommerce REST API. Reads via GET; the writes are update_content and update_meta."""
 
     def __init__(self, base_url: str, username: str, app_password: str, timeout: float = TIMEOUT) -> None:
         self._base_url = base_url.rstrip("/")
@@ -66,6 +66,10 @@ class WooClient:
         self._put(product_id, {
             "description": description, "short_description": short_description, "meta_data": meta_data,
         })
+
+    def update_meta(self, product_id: int, meta_data: list[dict[str, str]]) -> None:
+        """PUT /products/<id> with ONLY meta_data: the texts are not part of the request."""
+        self._put(product_id, {"meta_data": meta_data})
 
     def _put(self, product_id: int, body: dict[str, object]) -> None:
         try:

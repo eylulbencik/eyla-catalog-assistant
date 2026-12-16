@@ -6,9 +6,10 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from eyla.edits import normalize
 from eyla.models import Product
 from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc
-from eyla.short_description import ShortDescriptionBuilder, lower_tr
+from eyla.short_description import ShortDescriptionBuilder, UnsupportedProduct, lower_tr
 from eyla.text import fold, size_range
 
 
@@ -399,15 +400,22 @@ class SuggestionGenerator:
         warnings: list[str] = []
         prompt = ""
         # A keyphrase already on the product wins: the meta description has to match it.
-        keyphrase = product.yoast.get("focus_keyphrase", "").strip() or self.focus_keyphrase(product)
+        keyphrase = product.yoast.get("focus_keyphrase", "").strip()
+        reason = ""
+        if not keyphrase:
+            try:
+                keyphrase = self.focus_keyphrase(product)
+            except UnsupportedProduct as e:
+                reason = str(e)
         if "focus_keyphrase" not in already:
             if keyphrase:
                 values["focus_keyphrase"] = keyphrase
             else:
-                warnings.append(
-                    "focus keyphrase and meta description left out: no product type in config/seo.json for "
-                    f"categories: {', '.join(product.categories) or 'none'}"
+                reason = reason or (
+                    "no product type in config/seo.json for categories: "
+                    f"{', '.join(product.categories) or 'none'}"
                 )
+                warnings.append(f"focus keyphrase and meta description left out: {reason}")
         if "seo_title" not in already:
             values["seo_title"] = self.seo_title(product)
         if "meta_description" not in already and keyphrase:
@@ -426,6 +434,25 @@ class SuggestionGenerator:
             else:
                 values["meta_description"] = text
         return values, already, warnings, prompt
+
+    def _short_sentence(self, product: Product) -> str:
+        """What a meta description must not copy: the stored short description's first line, else the
+        template sentence, else nothing."""
+        stored = normalize(re.split(r"<br\s*/?>|</p>|\n", product.short_description)[0])
+        if stored:
+            return stored
+        try:
+            return self._short.build(product)
+        except UnsupportedProduct:
+            return ""
+
+    def generate_seo(self, product: Product) -> DescriptionDraft:
+        """Only the Yoast fields that are empty on the product; the draft carries no texts."""
+        seo, already, warnings, prompt = self._seo_fields(product, self._short_sentence(product))
+        return DescriptionDraft(
+            intro="", specs=[], full_text="", short_description="", banned_hits=[],
+            seo=seo, seo_already_set=already, seo_warnings=warnings, metadesc_prompt=prompt,
+        )
 
     def generate(self, product: Product, *, with_seo: bool = True) -> DescriptionDraft:
         """Raises UnsupportedProduct (before any LLM call) when the short description cannot be built."""

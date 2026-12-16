@@ -15,13 +15,14 @@ from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
 from eyla.drafts import DraftStore
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
-from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, FieldSummary, ProductEdit, Summary, analyze_product, csv_row, current_texts, normalize, summarize, summarize_by_field_provider, word_diff
+from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, TEXT_FIELDS, FieldSummary, ProductEdit, Summary, analyze_product, csv_row, current_texts, normalize, summarize, summarize_by_field_provider, word_diff
 from eyla.compare import compare_models, render_comparison
 from eyla.fallback import FallbackGenerator, build_providers
 from eyla.gemini_writer import GeminiIntroWriter
 from eyla.groq_writer import GroqIntroWriter
 from eyla.models import Product
 from eyla.retry import WriterError
+from eyla.seo_fill import DEFAULT_LIMIT as SEO_LIMIT, fill_all_missing, fill_seo
 from eyla.short_description import UnsupportedProduct
 from eyla.text import fold, size_range
 from eyla.woo_client import WooClient, WooError
@@ -248,6 +249,44 @@ def _apply(args: list[str]) -> None:
         raise SystemExit(1)
 
 
+def _seo(args: list[str]) -> None:
+    """Fill empty Yoast fields only. Dry run by default; --write asks per product."""
+    console = Console()
+    usage = (
+        "eyla seo (<product_id> | --all-missing [--limit N]) [--write] [--fresh] "
+        "[--provider gemini|gemini-lite|groq]"
+    )
+    provider, args = _split_provider(args, usage, console)
+    limit_arg, args = _pop_option(args, "--limit")
+    flags = ("--write", "--fresh", "--all-missing")
+    write, fresh, everything = (flag in args for flag in flags)
+    ids = [a for a in args if a not in flags]
+    bad_limit = limit_arg is not None and (not everything or not limit_arg.isdigit() or int(limit_arg) < 1)
+    if bad_limit or len(ids) != (0 if everything else 1) or not all(a.isdigit() for a in ids):
+        console.print(f"[red]Usage:[/red] {usage}", highlight=False)
+        raise SystemExit(2)
+    try:
+        with WooClient.from_env() as client:
+            generator = _build_generator(console, provider)
+            BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
+            store = BackupStore(BACKUP_DB)
+            options = dict(
+                write=write, ask=input, console=console, drafts=DraftStore(DRAFTS_DIR / "seo"),
+                fresh=fresh, wanted_provider=provider,
+            )
+            if everything:
+                run = fill_all_missing(client, generator, store, limit=int(limit_arg or SEO_LIMIT), **options)
+                failed = run.errors > 0
+            else:
+                outcome = fill_seo(client, generator, store, int(ids[0]), **options)
+                failed = outcome in (Outcome.BACKUP_FAILED, Outcome.MISMATCH)
+    except (WooError, WriterError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+    if failed:
+        raise SystemExit(1)
+
+
 def _autofill(args: list[str]) -> None:
     """Fill empty draft products with generated texts. Unattended: no prompt, dry run by default."""
     console = Console()
@@ -358,7 +397,8 @@ def _edits(args: list[str]) -> None:
         table.add_column(column)
     for e in edits:
         table.add_row(
-            str(e.id), e.name, e.status, e.fields["description"].provider, e.fields["short_description"].provider,
+            str(e.id), e.name, e.status,
+            *(e.fields[f].provider if f in e.fields else "-" for f in TEXT_FIELDS),
             *(_rate(e.fields[f].edit_rate if f in e.fields else None) for f in FIELDS),
         )
     console.print(table)
@@ -395,6 +435,9 @@ def main() -> None:
     args = sys.argv[1:]
     if args and args[0] == "edits":
         _edits(args[1:])
+        return
+    if args and args[0] == "seo":
+        _seo(args[1:])
         return
     if args and args[0] == "autofill":
         _autofill(args[1:])

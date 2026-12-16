@@ -32,6 +32,7 @@ class Outcome(Enum):
     BACKUP_FAILED = "backup_failed"
     WRITTEN = "written"
     MISMATCH = "mismatch"
+    NOTHING = "nothing"  # no field to fill (`eyla seo`)
 
 
 class _Client(Protocol):
@@ -135,7 +136,7 @@ def mismatched_fields(sent: dict[str, str], fetched: Product) -> dict[str, str]:
     }
 
 
-def _saved_draft(
+def saved_draft(
     drafts: DraftStore, product: Product, fresh: bool, wanted_provider: str | None, console: Console
 ) -> SavedDraft | None:
     """The saved draft to write, or None after saying why a new one is generated."""
@@ -181,7 +182,7 @@ def apply_description(
     unchanged, unless `fresh` or `wanted_provider` asks for another one.
     """
     product = client.get_product(product_id)
-    saved = _saved_draft(drafts, product, fresh, wanted_provider, console) if drafts and write else None
+    saved = saved_draft(drafts, product, fresh, wanted_provider, console) if drafts and write else None
     if saved:
         draft, provider, model = saved.draft, saved.provider, saved.model
     else:

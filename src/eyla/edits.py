@@ -13,7 +13,7 @@ from eyla.models import Product
 from eyla.seo import YOAST_KEYS
 
 MARKER_KEY = "_eyla_generated"
-TEXT_FIELDS = ("description", "short_description")  # every marker has these
+TEXT_FIELDS = ("description", "short_description")  # missing only in markers written by `eyla seo`
 FIELDS = (*TEXT_FIELDS, *YOAST_KEYS)  # Yoast fields only when the marker recorded them
 UNKNOWN_PROVIDER = "unknown"
 LEGACY_PROVIDER = "unknown-legacy"  # short_description of old markers: one provider was stored for all fields
@@ -105,12 +105,12 @@ def field_sources(marker: dict[str, Any]) -> dict[str, tuple[str, str]]:
     """(provider, model) per field. Old markers hold one provider for everything: it is kept for the
     description, and the short description (a template, whatever the marker says) is `unknown-legacy`.
 
-    Yoast fields are listed only when the marker holds them."""
+    Otherwise a field is listed only when the marker holds it."""
     if "fields" in marker:
         return {
             f: (marker["fields"].get(f, {}).get("provider") or UNKNOWN_PROVIDER, marker["fields"].get(f, {}).get("model", ""))
             for f in FIELDS
-            if f in TEXT_FIELDS or f in marker
+            if f in marker
         }
     return {
         "description": (marker.get("provider") or UNKNOWN_PROVIDER, marker.get("model", "")),
