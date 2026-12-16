@@ -16,7 +16,9 @@ T = TypeVar("T")
 
 DEFAULT_TEMPERATURE = 0.4
 RETRIES = 3
+RATE_LIMIT_RETRIES = 1  # HTTP 429 is a quota error: retrying the same model rarely helps
 BASE_DELAY = 1.0  # seconds; doubles each retry: 1, 2, 4
+LLM_TIMEOUT = 60.0  # seconds per LLM request; a timed out request is retried like any transient error
 TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
 
 
@@ -32,12 +34,35 @@ NETWORK_ERRORS: tuple[type[BaseException], ...] = (
 )
 
 
+TIMEOUT_ERRORS: tuple[type[BaseException], ...] = (
+    httpx.TimeoutException,
+    httpcore.TimeoutException,
+    *((httpx2.TimeoutException,) if httpx2 else ()),
+    TimeoutError,
+)
+TIMED_OUT = "network error: request timed out"
+
+
 class WriterError(Exception):
     """Base class for readable errors raised by an LLM provider (or by all of them)."""
 
 
 class TransientError(Exception):
     """A provider call failed in a way that is worth retrying (rate limit, server error, timeout)."""
+
+    retries = 0  # how many retries were made before giving up; set by with_retry
+
+    def gave_up(self) -> str:
+        return f"{self} (gave up after {self.retries} {'retry' if self.retries == 1 else 'retries'})"
+
+
+class RateLimited(TransientError):
+    """HTTP 429. Retried at most RATE_LIMIT_RETRIES times, then the next provider takes over."""
+
+
+def transient_http_error(status: int) -> TransientError:
+    """The error for a status in TRANSIENT_STATUS."""
+    return (RateLimited if status == 429 else TransientError)(f"HTTP {status}")
 
 
 def read_temperature(var: str, error: type[WriterError]) -> float:
@@ -63,18 +88,23 @@ def with_retry(
 ) -> T:
     """Call fn, retrying only on TransientError with exponential backoff.
 
-    Makes up to 1 + retries calls. Network errors count as transient and become
+    Makes up to 1 + retries calls, but stops at the second RateLimited one. Network errors count as transient and become
     TransientError("network error"). Any other exception propagates immediately; once the retries
     are used up, the last TransientError propagates.
     """
+    rate_limits = 0
     for attempt in range(retries + 1):
         try:
             try:
                 return fn()
+            except TIMEOUT_ERRORS:
+                raise TransientError(TIMED_OUT) from None
             except NETWORK_ERRORS:
                 raise TransientError("network error") from None
-        except TransientError:
-            if attempt == retries:
+        except TransientError as e:
+            rate_limits += isinstance(e, RateLimited)
+            if attempt == retries or rate_limits > RATE_LIMIT_RETRIES:
+                e.retries = attempt
                 raise
             sleep(base_delay * 2**attempt)
     raise AssertionError("unreachable")

@@ -39,6 +39,10 @@ class ShortDescriptionBuilder:
     def symbol(self) -> str:
         return self._cfg["symbol"]
 
+    @property
+    def type_priority(self) -> list[str]:
+        return self._cfg["type_priority"]
+
     def product_type(self, product: Product) -> str:
         """"set" / "kolye" / "bileklik", from the category (a set wins over its parts)."""
         category = fold(" ".join(product.categories))

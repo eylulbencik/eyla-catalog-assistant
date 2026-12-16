@@ -8,7 +8,7 @@ from eyla.apply import Outcome, apply_description, normalize_html, to_html
 from eyla.backup import BackupStore
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.models import Product
-from eyla.woo_client import WooClient
+from eyla.seo import YOAST_KEYS
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 
@@ -28,13 +28,18 @@ class FakeClient:
         self.events = events
         self.stored = stored
         self.stored_short = "old short"
+        self.yoast: dict[str, str] = {}
         self.writes: list[tuple[int, str, str]] = []
         self._normalize = normalize or (lambda s: s)
 
     def get_product(self, product_id: int) -> Product:
-        return make_product(self.stored, self.stored_short)
+        return make_product(self.stored, self.stored_short).model_copy(update={"yoast": self.yoast})
 
-    def update_texts(self, product_id: int, description: str, short_description: str) -> None:
+    def update_content(self, product_id: int, description: str, short_description: str, meta_data) -> None:
+        self.yoast = {
+            name: self._normalize(item["value"])
+            for item in meta_data for name, key in YOAST_KEYS.items() if item["key"] == key
+        }
         self.events.append("write")
         self.writes.append((product_id, description, short_description))
         self.stored = self._normalize(description)
@@ -136,26 +141,6 @@ def test_to_html_escapes_and_keeps_paragraphs():
     assert to_html("a & b\nc\n\nd") == "<p>a &amp; b<br>c</p>\n<p>d</p>"
 
 
-def test_woo_client_sends_only_the_two_text_keys():
-    import json
-
-    import httpx
-
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={"id": 7})
-
-    client = WooClient("https://shop.example", "u", "p")
-    client._http = httpx.Client(base_url="https://shop.example", transport=httpx.MockTransport(handler))
-    client.update_texts(7, "<p>x</p>", "<p>y</p>")
-    assert len(seen) == 1
-    assert seen[0].method == "PUT"
-    assert seen[0].url.path == "/wp-json/wc/v3/products/7"
-    assert json.loads(seen[0].content) == {"description": "<p>x</p>", "short_description": "<p>y</p>"}
-
-
 def test_normalize_ignores_newlines_between_paragraphs_and_trailing_newline():
     assert normalize_html("<p>a</p>\n<p>b</p>\n") == normalize_html("<p>a</p><p>b</p>")
 
@@ -215,7 +200,7 @@ def test_both_texts_are_written_and_backed_up():
 def test_short_description_mismatch_is_reported():
     events: list = []
     client = FakeClient(events)
-    client.update_texts = lambda pid, d, s: (client.events.append("write"), setattr(client, "stored", d))
+    client.update_content = lambda pid, d, s, m: (client.events.append("write"), setattr(client, "stored", d))
     outcome, _ = run(client, RecordingStore(events))
     assert outcome is Outcome.MISMATCH  # stored short description is still "old short"
 

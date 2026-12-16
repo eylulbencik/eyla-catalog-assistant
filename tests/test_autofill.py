@@ -13,6 +13,7 @@ from eyla.fallback import FallbackGenerator
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.models import Product
 from eyla.retry import WriterError
+from eyla.seo import YOAST_KEYS
 from eyla.woo_client import WooClient, WooError
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
@@ -46,6 +47,11 @@ class FakeClient:
         if product_id in self.fail_on:
             raise WooError("HTTP 500 while writing texts")
         self.writes.append((product_id, description, short_description, meta_data))
+        names = {key: name for name, key in YOAST_KEYS.items()}
+        self.products[product_id] = self.products[product_id].model_copy(update={
+            "description": description, "short_description": short_description,
+            "yoast": {names[m["key"]]: m["value"] for m in meta_data if m["key"] in names},
+        })
 
 
 class BannedWriter(FakeIntroWriter):
@@ -70,10 +76,15 @@ def generator(writer=None) -> FallbackGenerator:
     return FallbackGenerator([("fake", suggestion)])
 
 
+class NullStore:
+    def save(self, product_id, fields):
+        pass
+
+
 def run(client, *, write=True, limit=10, writer=None, missing=lambda p: [], product_id=None):
     console = Console(record=True, width=200)
     result = run_autofill(
-        client, generator(writer), write=write, limit=limit, console=console,
+        client, generator(writer), NullStore(), write=write, limit=limit, console=console,
         missing_fields=missing, now=lambda: FIXED_NOW, product_id=product_id,
     )
     return result, console.export_text()
@@ -188,15 +199,17 @@ def test_meta_data_is_written_with_the_texts_in_one_call():
     assert len(client.writes) == 1
     pid, description, short, meta = client.writes[0]
     assert pid == 5 and description.startswith("<p>") and short.startswith("<p>")
-    assert [m["key"] for m in meta] == [MARKER_KEY]
-    marker = json.loads(meta[0]["value"])
+    assert [m["key"] for m in meta] == ["_yoast_wpseo_title", MARKER_KEY]
+    marker = json.loads(meta[-1]["value"])
     template_id = marker["fields"]["short_description"]["model"]
     assert re.fullmatch(r"(any|pearl)-\d+", template_id)
     assert marker == {
         "description": description, "short_description": short, "generated_at": "2026-12-13T09:30:05Z",
+        "seo_title": "Product 5 | Eyla",
         "fields": {
             "description": {"provider": "fake", "model": "test-model"},
             "short_description": {"provider": "template", "model": template_id},
+            "seo_title": {"provider": "code", "model": ""},
         },
     }
     assert result.written == 1 and "Written 1 / skipped 0 / errors 0" in log
@@ -245,11 +258,12 @@ class _Ctx(FakeClient):
 
 
 @pytest.fixture
-def cli_client(monkeypatch):
+def cli_client(monkeypatch, tmp_path):
     full = dict(stone_types=["Ametist"], stone_size=["8 mm"], metal=["Çelik"], clasp_types=["Kanca"], extension_chain=["Var"])
     client = _Ctx([make_product(1, **full), make_product(2, **full)])
     monkeypatch.setattr(eyla, "WooClient", type("Woo", (), {"from_env": classmethod(lambda cls: client)}))
     monkeypatch.setattr(eyla, "_build_generator", lambda console, provider: generator())
+    monkeypatch.setattr(eyla, "BACKUP_DB", tmp_path / "data" / "b.sqlite")
     return client
 
 

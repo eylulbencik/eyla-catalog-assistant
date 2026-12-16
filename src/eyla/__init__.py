@@ -2,6 +2,7 @@ import csv
 import json
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
@@ -9,11 +10,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from eyla.apply import Outcome, apply_description
+from eyla.apply import Outcome, apply_description, print_seo
 from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
+from eyla.drafts import DraftStore
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
-from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, FieldSummary, ProductEdit, Summary, analyze_product, csv_row, normalize, summarize, summarize_by_field_provider, word_diff
+from eyla.edits import CSV_COLUMNS, MARKER_KEY, FIELDS, FieldSummary, ProductEdit, Summary, analyze_product, csv_row, current_texts, normalize, summarize, summarize_by_field_provider, word_diff
 from eyla.compare import compare_models, render_comparison
 from eyla.fallback import FallbackGenerator, build_providers
 from eyla.gemini_writer import GeminiIntroWriter
@@ -29,8 +31,13 @@ CONFIG_DIR = PROJECT_DIR / "config"
 EXAMPLES_PATH = CONFIG_DIR / "examples.json"
 BACKUP_DB = PROJECT_DIR / "data" / "backups.sqlite"
 EDITS_CSV = PROJECT_DIR / "data" / "edits.csv"
+DRAFTS_DIR = PROJECT_DIR / "data" / "drafts"
 # Tried in this order; `--provider` forces one of them.
-PROVIDERS = {"gemini": GeminiIntroWriter.from_env, "groq": GroqIntroWriter.from_env}
+PROVIDERS = {
+    "gemini": GeminiIntroWriter.from_env,
+    "gemini-lite": GeminiIntroWriter.lite_from_env,
+    "groq": GroqIntroWriter.from_env,
+}
 
 # Category names come from the store, so these keywords are in Turkish.
 BRACELET_KEYWORD = "bileklik"
@@ -117,7 +124,7 @@ def _build_generator(console: Console, provider: str | None) -> FallbackGenerato
 def _draft(args: list[str]) -> None:
     """Print an LLM-written draft for one product. Read-only: nothing is written to WooCommerce."""
     console = Console()
-    usage = "eyla draft <product_id> [--provider gemini|groq]"
+    usage = "eyla draft <product_id> [--provider gemini|gemini-lite|groq]"
     provider, ids = _split_provider(args, usage, console)
     if len(ids) != 1:
         console.print(f"[red]Usage:[/red] {usage}")
@@ -133,14 +140,25 @@ def _draft(args: list[str]) -> None:
         generator = _build_generator(console, provider)
         prompt = generator.build_prompt(product)
         draft = generator.generate(product)
+        drafts = DraftStore(DRAFTS_DIR)
+        if draft.banned_hits:  # not writable: `apply --write` should generate again
+            drafts.delete(product.id)
+        else:
+            drafts.save(
+                product, draft, provider=generator.provider, model=generator.model, created_at=datetime.now(UTC),
+                fell_back=generator.fell_back,
+            )
     except (WooError, WriterError, UnsupportedProduct) as e:
         console.print(f"[red]Error:[/red] {e}")
         raise SystemExit(1) from None
 
     generator.report(console)
     console.print(Panel(Text(prompt), title="Prompt"))
+    not_sent = "Not sent: the meta description is already set, or there is no focus keyphrase."
+    console.print(Panel(Text(draft.metadesc_prompt or not_sent), title="Meta description prompt"))
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
     console.print(Panel(Text(draft.short_description), title="Short description"))
+    print_seo(console, draft)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
@@ -202,10 +220,10 @@ def _backup(product_id_arg: str) -> None:
 def _apply(args: list[str]) -> None:
     """Preview a generated description; with --write and a typed "y", back up and write it."""
     console = Console()
-    usage = "eyla apply <product_id> [--write] [--provider gemini|groq]"
+    usage = "eyla apply <product_id> [--write] [--fresh] [--provider gemini|gemini-lite|groq]"
     provider, args = _split_provider(args, usage, console)
-    write = "--write" in args
-    ids = [a for a in args if a != "--write"]
+    write, fresh = "--write" in args, "--fresh" in args
+    ids = [a for a in args if a not in ("--write", "--fresh")]
     if len(ids) != 1:
         console.print(f"[red]Usage:[/red] {usage}")
         raise SystemExit(2)
@@ -221,6 +239,7 @@ def _apply(args: list[str]) -> None:
             outcome = apply_description(
                 client, generator, BackupStore(BACKUP_DB), product_id,
                 write=write, ask=input, console=console, report=generator.report,
+                drafts=DraftStore(DRAFTS_DIR), fresh=fresh, wanted_provider=provider,
             )
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -254,8 +273,9 @@ def _autofill(args: list[str]) -> None:
     try:
         with WooClient.from_env() as client:
             generator = _build_generator(console, None)
+            BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
             result = run_autofill(
-                client, generator, write=write, limit=limit, console=console, missing_fields=_missing_fields,
+                client, generator, BackupStore(BACKUP_DB), write=write, limit=limit, console=console, missing_fields=_missing_fields,
                 product_id=product_id,
             )
     except (WooError, WriterError) as e:
@@ -269,14 +289,25 @@ def _pct(rate: float) -> str:
     return f"{rate * 100:.1f}%"
 
 
+def _rate(edit_rate: float | None) -> str:
+    return "-" if edit_rate is None else _pct(edit_rate)
+
+
+# Column label per field, in FIELDS order.
+EDIT_LABELS = {
+    "description": "desc", "short_description": "short", "focus_keyphrase": "keyphrase",
+    "seo_title": "title", "meta_description": "meta",
+}
+
+
 def _summary_table(title: str, rows: dict[str, Summary]) -> Table:
     table = Table(title=title)
-    for column in ("", "Count", "Unchanged", "Avg desc edit", "Avg short edit"):
+    for column in ("", "Count", "Unchanged", *(f"Avg {EDIT_LABELS[f]} edit" for f in FIELDS)):
         table.add_column(column)
     for label, s in rows.items():
         table.add_row(
             label, str(s.count), f"{s.unchanged_pct:.1f}%",
-            _pct(s.avg_edit_rate["description"]), _pct(s.avg_edit_rate["short_description"]),
+            *(_rate(s.avg_edit_rate[f]) for f in FIELDS),
         )
     return table
 
@@ -323,12 +354,12 @@ def _edits(args: list[str]) -> None:
         return
 
     table = Table(title=f"Edited generated texts ({len(edits)})")
-    for column in ("ID", "Name", "Status", "Desc provider", "Short provider", "Desc edit", "Short edit"):
+    for column in ("ID", "Name", "Status", "Desc provider", "Short provider", *(f"{EDIT_LABELS[f].capitalize()} edit" for f in FIELDS)):
         table.add_column(column)
     for e in edits:
         table.add_row(
             str(e.id), e.name, e.status, e.fields["description"].provider, e.fields["short_description"].provider,
-            _pct(e.fields["description"].edit_rate), _pct(e.fields["short_description"].edit_rate),
+            *(_rate(e.fields[f].edit_rate if f in e.fields else None) for f in FIELDS),
         )
     console.print(table)
     if not edits:
@@ -350,9 +381,9 @@ def _edits(args: list[str]) -> None:
 def _show_diff(console: Console, product: Product, edit: ProductEdit) -> None:
     """Colored word diff, generated -> current: removed red, added green."""
     marker = json.loads(product.eyla_generated or "{}")
-    current = {"description": product.description, "short_description": product.short_description}
+    current = current_texts(product)
     console.print(f"[bold]#{product.id} {product.name}[/bold]", highlight=False)
-    for field in FIELDS:
+    for field in edit.fields:
         text = Text()
         for kind, words in word_diff(normalize(marker.get(field, "")), normalize(current[field])):
             style = {"removed": "red strike", "added": "green"}.get(kind, "")

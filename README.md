@@ -7,12 +7,28 @@ I built and maintain the e-commerce website (WordPress + WooCommerce) for my mot
 - Reads products **read-only** from the WooCommerce REST API into a frozen Pydantic `Product` model.
 - Warns about missing attributes per category.
 - Builds a description draft from `config/description_template.json`: fixed blocks, spec lines from product attributes, and an LLM-written intro.
+- Builds the Yoast SEO fields (see below).
 - Flags banned phrases from `config/banned_phrases.json`, using Turkish-aware case folding and suffix matching.
 
 ## Design
 - `IntroWriter` is a `Protocol` and is injected into the generator, so the LLM provider can be swapped without touching the rest of the code.
 - `FakeIntroWriter` returns deterministic text, so tests run without network or API calls.
 - The tool never changes price, stock, size or stone type.
+
+## AI providers
+Each draft is written by one provider from start to finish. The chain is:
+
+| `--provider` | Model (override) | When it is used |
+|---|---|---|
+| `gemini` | `gemini-3.8-flash` (`GEMINI_MODEL`) | first choice |
+| `gemini-lite` | `gemini-3.5-flash-lite` (`GEMINI_FALLBACK_MODEL`) | the main model failed; free-tier quotas are per model |
+| `groq` | `openai/gpt-oss-120b` (`GROQ_MODEL`) | both Gemini models failed |
+
+Server errors, network errors and timeouts are retried 3 times before moving on; HTTP 429 (quota) only once. `--provider` forces one provider, without fallback. Both Gemini writers use `GEMINI_API_KEY`.
+
+**Groq output is never published automatically.** Groq is the last resort and its text needs a human reader, so `autofill --write` does not write a product whose texts Groq wrote; it reports `fallback provider (groq), will retry next run` and leaves the draft untouched for a later run. `apply --write` still allows it: it shows a warning and asks y/N.
+
+**Structure words:** `iki katmanlı`, `katmanlı`, `çift sıra`, `iki sıra` and `üç sıra` may appear in generated text only if the product name contains them (`structure_guard` in `config/description_template.json`).
 
 ## Setup
 ```bash
@@ -25,9 +41,11 @@ uv run pytest
 ## Automation
 `.github/workflows/autofill.yml` runs `eyla autofill --limit 5` every 30 minutes (GitHub only runs schedules from the default branch). It runs the tests first and stops if they fail. Scheduled runs use `--write`. A manual run (Actions → Autofill → Run workflow) is a dry run unless the `write` box is ticked. Runs never overlap and are cut off after 10 minutes.
 
+- **Saved drafts:** `eyla draft <id>` and `eyla apply <id>` save the draft to `data/drafts/<id>.json`. `apply <id> --write` shows and writes that draft, after the usual y/N, while the product's name, categories, attributes and modification date are unchanged; otherwise it says why and generates a new one. `--fresh` forces a new one, and is also needed after editing the config files, which are not part of that check. The file is deleted after a verified write. Autofill does not use saved drafts.
 - **Draft-only rule:** autofill only touches products with status `draft` whose description and short description are both empty. Published products and products with any existing text are never changed. It also skips products with missing required attributes or banned phrases in the generated text, and re-checks a product right before writing in case it was edited meanwhile.
 - **Short description:** built from templates in `config/short_description.json`, with no LLM: material terms (`tas-turu`), pearl shape (`inci-formu`, else a shape word in the name) and the category type fill one sentence, then ` 🐚` and the spec line. A product with an unknown material or type is skipped with a reason. Only the long-description intro is written by the LLM.
-- **`_eyla_generated` marker:** every written product gets this meta key, a JSON value with the two texts, `generated_at` (UTC) and `fields`: `provider` and `model` per text (description: the LLM; short_description: provider `template`, model = the template id such as `any-2`). Old markers with one top-level `provider` still read: their short description shows as `unknown-legacy`. A product with the marker is never filled again, even if its text is later emptied. To let autofill redo a product, delete the meta key in WordPress.
+- **Yoast SEO:** `_yoast_wpseo_focuskw` (lowercase "<main material> <type>"; type from `category_types` in `config/seo.json`) and `_yoast_wpseo_title` ("<name> | <brand>", brand from `config/seo.json`, at most 60 characters) are built by code; `_yoast_wpseo_metadesc` is written by the same LLM provider as the intro (120–155 characters, keyphrase exactly once and starting within the first 70, all few-shot examples in `config/seo.json` sent for every product, no emoji or hashtags, same phrase guards plus its own `banned` list there; left out with a warning if still invalid after 3 retries). Only empty fields are filled; other `_yoast_*` keys are never touched. `apply --write` and autofill send them in the same PUT as the texts, after saving the old values to the backup database, and re-fetch to verify. In GitHub Actions that database is discarded with the runner.
+- **`_eyla_generated` marker:** every written product gets this meta key, a JSON value with the written values, `generated_at` (UTC) and `fields`: `provider` and `model` per field (description and meta_description: the LLM; short_description: provider `template`, model = the template id such as `any-2`; focus_keyphrase and seo_title: provider `code`). Old markers with one top-level `provider` still read: their short description shows as `unknown-legacy`. A product with the marker is never filled again, even if its text is later emptied. To let autofill redo a product, delete the meta key in WordPress.
 - **Secrets:** set `WC_BASE_URL`, `WP_USERNAME`, `WP_APP_PASSWORD`, `GEMINI_API_KEY` and `GROQ_API_KEY` as repository secrets.
 - **Locally:** `uv run eyla autofill` is a dry run; add `--write` to write, `--limit N` to cap how many products are written and `--id N` to target one product.
 - **Measuring human edits:** `uv run eyla edits` (read-only) compares each marked product's generated texts with the current ones (HTML stripped, entities unescaped, whitespace collapsed) and prints edit % per field plus a summary, overall and per (field, provider). `--show ID` prints a colored word diff (removed red, added green); `--csv [PATH]` writes the rows (default `data/edits.csv`).

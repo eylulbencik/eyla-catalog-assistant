@@ -36,7 +36,7 @@ def compare_models(
     for model in models:
         start = clock()
         try:
-            draft = generator_for(model).generate(product)
+            draft = generator_for(model).generate(product, with_seo=False)
         except (WriterError, UnsupportedProduct) as e:
             results.append(ModelResult(model, seconds=clock() - start, error=str(e)))
         except NETWORK_ERRORS:

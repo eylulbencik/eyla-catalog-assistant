@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from eyla.models import Product
+from eyla.seo import YOAST_KEYS
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS backups (
@@ -18,11 +19,12 @@ CREATE TABLE IF NOT EXISTS backups (
 
 
 def backup_fields(product: Product) -> dict[str, str]:
-    """The text fields we will write later. The name is deliberately not included."""
+    """The fields we will write later, Yoast ones under their meta keys. The name is deliberately not included."""
     return {
         "description": product.description,
         "short_description": product.short_description,
         "tags": json.dumps(product.tags, ensure_ascii=False),
+        **{key: product.yoast.get(name, "") for name, key in YOAST_KEYS.items()},
     }
 
 

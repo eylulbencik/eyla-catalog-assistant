@@ -2,6 +2,13 @@ from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict
 
+# Meta key -> field name. Other _yoast_* keys are never read.
+_YOAST_FIELDS = {
+    "_yoast_wpseo_focuskw": "focus_keyphrase",
+    "_yoast_wpseo_title": "seo_title",
+    "_yoast_wpseo_metadesc": "meta_description",
+}
+
 
 def _attribute_options(attributes: list[dict[str, Any]], slug: str) -> list[str]:
     """Return the options of a global attribute, matched by slug.
@@ -36,9 +43,11 @@ class Product(BaseModel):
     image_urls: list[str]
     description: str = ""
     short_description: str = ""
+    date_modified: str = ""
     tags: list[str] = []
     meta_keys: list[str] = []
     eyla_generated: str | None = None  # raw value of the "_eyla_generated" meta, if any
+    yoast: dict[str, str] = {}  # Yoast field name -> stored value
 
     @classmethod
     def from_api(cls, data: dict[str, Any]) -> Self:
@@ -62,10 +71,16 @@ class Product(BaseModel):
             image_urls=[img["src"] for img in data.get("images", [])],
             description=data.get("description") or "",
             short_description=data.get("short_description") or "",
+            date_modified=data.get("date_modified") or "",
             tags=[t["name"] for t in data.get("tags", [])],
             meta_keys=[m["key"] for m in data.get("meta_data", []) if "key" in m],
             eyla_generated=next(
                 (str(m.get("value", "")) for m in data.get("meta_data", []) if m.get("key") == "_eyla_generated"),
                 None,
             ),
+            yoast={
+                _YOAST_FIELDS[m["key"]]: str(m.get("value") or "")
+                for m in data.get("meta_data", [])
+                if m.get("key") in _YOAST_FIELDS and m.get("value")
+            },
         )

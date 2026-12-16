@@ -62,6 +62,35 @@ def test_fallback_provider_is_named_once_and_warned_about(cli, capsys, run):
     assert gemini.calls == 1 and groq_writer.calls == 1  # groq wrote the whole draft
 
 
+@pytest.mark.parametrize(
+    "preview", [lambda: eyla._apply(["7"]), lambda: eyla._draft(["7"])], ids=["apply", "draft"]
+)
+def test_preview_saves_a_draft_that_write_reuses_unless_fresh(cli, capsys, monkeypatch, preview):
+    gemini, groq_writer = cli
+    gemini.error = None
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    preview()
+    assert (eyla.DRAFTS_DIR / "7.json").exists()
+    eyla._apply(["7", "--write"])
+    assert gemini.calls == 1 and "Using saved draft from" in capsys.readouterr().out
+    eyla._apply(["7", "--write", "--fresh"])
+    assert gemini.calls == 2
+
+
+def test_draft_prints_the_meta_description_prompt(cli, capsys, monkeypatch):
+    product = PRODUCT.model_copy(update={"categories": ["İnci Bileklik"]})
+    monkeypatch.setattr(FakeWoo, "get_product", lambda self, product_id: product)
+    eyla._draft(["7", "--provider", "groq"])
+    out = capsys.readouterr().out
+    assert "Meta description prompt" in out and "Write the meta description" in out
+
+
+def test_draft_says_when_no_meta_description_prompt_was_sent(cli, capsys):
+    eyla._draft(["7", "--provider", "groq"])  # category without a product type
+    out = capsys.readouterr().out
+    assert "Meta description prompt" in out and "Not sent" in out
+
+
 def test_no_warning_when_the_first_provider_works(cli, capsys):
     gemini, groq_writer = cli
     gemini.error = None

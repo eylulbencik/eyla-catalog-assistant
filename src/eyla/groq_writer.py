@@ -8,11 +8,13 @@ from dotenv import load_dotenv
 from eyla.models import Product
 from eyla.retry import (
     DEFAULT_TEMPERATURE,
-    RETRIES,
+    LLM_TIMEOUT,
+    TIMED_OUT,
     TRANSIENT_STATUS,
     TransientError,
     WriterError,
     read_temperature,
+    transient_http_error,
     with_retry,
 )
 
@@ -35,12 +37,13 @@ class GroqIntroWriter:
         model: str = DEFAULT_MODEL,
         sleep: Callable[[float], None] = time.sleep,
         temperature: float = DEFAULT_TEMPERATURE,
+        timeout: float = LLM_TIMEOUT,
     ) -> None:
         self._model = model
         self._temperature = temperature
         self._sleep = sleep
         # max_retries=0: the SDK would silently retry on its own; we apply our own policy instead.
-        self._client = groq.Groq(api_key=api_key, max_retries=0)
+        self._client = groq.Groq(api_key=api_key, max_retries=0, timeout=timeout)
 
     def __repr__(self) -> str:  # no API key
         return f"GroqIntroWriter(model={self._model!r})"
@@ -69,7 +72,7 @@ class GroqIntroWriter:
         try:
             return with_retry(lambda: self._call(prompt), sleep=self._sleep)
         except TransientError as e:
-            raise GroqError(f"{e} (gave up after {RETRIES} retries)") from None
+            raise GroqError(e.gave_up()) from None
 
     def _call(self, prompt: str) -> str:
         try:
@@ -79,10 +82,10 @@ class GroqIntroWriter:
                 temperature=self._temperature,
             )
         except groq.APITimeoutError:
-            raise TransientError("network error") from None
+            raise TransientError(TIMED_OUT) from None
         except groq.APIStatusError as e:
             if e.status_code in TRANSIENT_STATUS:
-                raise TransientError(f"HTTP {e.status_code}") from None
+                raise transient_http_error(e.status_code) from None
             raise GroqError(f"Groq API error (HTTP {e.status_code})") from None
         except groq.APIConnectionError:
             raise TransientError("network error") from None

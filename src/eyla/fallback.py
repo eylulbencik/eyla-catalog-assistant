@@ -7,6 +7,11 @@ from eyla.models import Product
 from eyla.retry import NETWORK_ERRORS, WriterError
 
 
+# Good enough to review, not to publish unread: autofill leaves these products for a later run.
+REVIEW_ONLY_PROVIDERS = frozenset({"groq"})
+FALLBACK_WARNING = "Fallback provider wrote this draft, read carefully."
+
+
 class AllWritersFailed(WriterError):
     """Every configured provider failed (each one after its own retries)."""
 
@@ -47,7 +52,7 @@ class FallbackGenerator:
         """Say which provider wrote the draft, and warn when it was not the first choice."""
         console.print(f"[bold]Written by:[/bold] {self.provider}", highlight=False)
         if self.fell_back:
-            console.print("[yellow]Fallback provider wrote this draft, read carefully.[/yellow]")
+            console.print(f"[yellow]{FALLBACK_WARNING}[/yellow]")
 
 
 def build_providers(

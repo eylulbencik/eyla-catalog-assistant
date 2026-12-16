@@ -7,7 +7,8 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from eyla.models import Product
-from eyla.short_description import ShortDescriptionBuilder
+from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc
+from eyla.short_description import ShortDescriptionBuilder, lower_tr
 from eyla.text import fold, size_range
 
 
@@ -44,6 +45,10 @@ class DescriptionDraft(BaseModel):
     short_description: str
     short_template_id: str = ""  # which short_description.json template produced short_description
     banned_hits: list[tuple[str, str]]
+    seo: dict[str, str] = {}  # Yoast field name -> value to write; only fields that are empty on the product
+    seo_already_set: list[str] = []
+    seo_warnings: list[str] = []
+    metadesc_prompt: str = ""  # the last meta description prompt sent to the model; "" when none was
 
 
 def _load_json(path: Path) -> Any:
@@ -62,6 +67,7 @@ class SuggestionGenerator:
         examples_path: Path | None = None,
         short_path: Path | None = None,
         meanings_path: Path | None = None,
+        seo_path: Path | None = None,
     ) -> None:
         self._template: dict[str, Any] = _load_json(template_path)
         self._examples: dict[str, list[Any]] = _load_json(examples_path) if examples_path else {}
@@ -74,6 +80,7 @@ class SuggestionGenerator:
         self._intro_writer = intro_writer
         self._short = ShortDescriptionBuilder(short_path or template_path.parent / "short_description.json")
         self._meanings: dict[str, Any] = _load_json(meanings_path or template_path.parent / "stone_meanings.json")
+        self._seo = SeoBuilder(seo_path or template_path.parent / "seo.json")
 
     @property
     def model(self) -> str | None:
@@ -143,8 +150,9 @@ class SuggestionGenerator:
         return ["", "Material wording:", *(f"- {m}: {r['rule']}" for m, r in rules.items())] if rules else []
 
     def find_wording_violations(self, product: Product, text: str) -> list[tuple[str, str]]:
-        """(group, phrase) for forbidden wording: the product's material rules, and for a stone-only
-        product any pearl wording. Matched like banned phrases (word start, suffixes allowed)."""
+        """(group, phrase) for forbidden wording: the product's material rules, for a stone-only
+        product any pearl wording, and structures its name does not mention. Matched like banned
+        phrases (word start, suffixes allowed)."""
         folded = fold(text)
         found = [
             ("wording", phrase)
@@ -155,7 +163,16 @@ class SuggestionGenerator:
         for phrase in self._template.get("class_forbidden", {}).get(self.material_class(product), []):
             if self._has_banned_match(folded, fold(phrase)):
                 found.append(("wording", phrase))
+        # lower_tr, not fold: fold turns the "I" of "SIRA" into a dotted "i".
+        name, lowered = lower_tr(product.name), lower_tr(text)
+        for phrase in self._template["structure_guard"]["phrases"]:
+            if self._has_banned_match(lowered, phrase) and not self._has_banned_match(name, phrase):
+                found.append(("wording", phrase))
         return found
+
+    def _structure_rule(self) -> str:
+        guard = self._template["structure_guard"]
+        return guard["rule"].format(phrases=", ".join(f"'{phrase}'" for phrase in guard["phrases"]))
 
     def _intro_problems(self, product: Product) -> Callable[[str], list[str]]:
         def problems(text: str) -> list[str]:
@@ -164,28 +181,44 @@ class SuggestionGenerator:
 
         return problems
 
-    def _example_lines(self, kind: str, material_class: str) -> list[str]:
-        """Few-shot examples of one kind (only "intro" exists) for a material class: an example is
-        used only for the classes in its "classes" list. Empty when none match."""
-        examples = [
-            e for e in self._examples.get(kind, [])
+    @staticmethod
+    def _for_class(examples: list[Any], material_class: str) -> list[Any]:
+        """An example is used only for the material classes in its "classes" list (default: all)."""
+        return [
+            e for e in examples
             if not isinstance(e, dict) or material_class in e.get("classes", ["pearl", "mixed", "stone"])
         ]
-        if not examples:
+
+    @staticmethod
+    def _example_block(header: str, texts: list[str]) -> list[str]:
+        """The numbered examples under a header; empty when there are none."""
+        if not texts:
             return []
+        return ["", header, *(f"Example {n}:\n{text}" for n, text in enumerate(texts, 1))]
+
+    def _example_lines(self, kind: str, material_class: str) -> list[str]:
+        """Few-shot examples of one kind from examples.json (only "intro" exists)."""
+        examples = self._for_class(self._examples.get(kind, []), material_class)
         texts = [f"{e['p1']}\n\n{e['p2']}" if isinstance(e, dict) else e for e in examples]
-        return [
-            "",
-            "Examples of the desired style (do not copy, write a new text for this product):",
-            *(f"Example {n}:\n{text}" for n, text in enumerate(texts, 1)),
-        ]
+        return self._example_block(
+            "Examples of the desired style (do not copy, write a new text for this product):", texts
+        )
+
+    def _metadesc_example_lines(self) -> list[str]:
+        """All of them, whatever the material class: they set the tone, not the facts."""
+        texts = [f"Focus keyphrase: {e['keyphrase']}\n{e['text']}" for e in self._seo.examples]
+        return self._example_block(
+            "Examples of the desired tone (do not copy them or their closing phrases, and take no facts "
+            "such as shape, color, stones or sizing from them):",
+            texts,
+        )
 
     def _fact_lines(self) -> list[str]:
         facts = self._template.get("production_facts", [])
         return ["", "Facts (never contradict):", *(f"- {fact}" for fact in facts)] if facts else []
 
-    def _banned_lines(self, avoid: list[str] | None) -> list[str]:
-        phrases = [phrase for group in self._banned.values() for phrase in group]
+    def _banned_lines(self, avoid: list[str] | None, extra: list[str] | None = None) -> list[str]:
+        phrases = [phrase for group in self._banned.values() for phrase in group] + (extra or [])
         lines = [
             "",
             "Do not use any of these words or phrases (or words that start with them): "
@@ -223,6 +256,7 @@ class SuggestionGenerator:
             "",
             "Rules:",
             *(f"- {key}: {value}" for key, value in rules.items()),
+            f"- {self._structure_rule()}",
             *self._wording_lines(product),
             *self._fact_lines(),
             *self._banned_lines(avoid),
@@ -308,7 +342,92 @@ class SuggestionGenerator:
                 return True
         return False
 
-    def generate(self, product: Product) -> DescriptionDraft:
+    def focus_keyphrase(self, product: Product) -> str | None:
+        """"<main material> <product type>" in lowercase; None when no category is mapped to a type.
+
+        The main material is the pearl term for mixed products (materials() puts it first).
+        """
+        if (kind := self._seo.product_type(product, self._short.type_priority)) is None:
+            return None
+        return lower_tr(f"{self._short.materials(product)[0]} {kind}")
+
+    def seo_title(self, product: Product) -> str:
+        return self._seo.title(product.name)
+
+    def metadesc_problems(self, product: Product, text: str, keyphrase: str, short_sentence: str) -> list[str]:
+        wording = sorted({phrase for _, phrase in self.find_wording_violations(product, text)})
+        folded = fold(text)
+        return (
+            self._seo.metadesc_problems(text, keyphrase, short_sentence)
+            + self._banned_phrases_in(text)
+            + [phrase for phrase in self._seo.banned if self._has_banned_match(folded, fold(phrase))]
+            + [f"forbidden wording: {phrase}" for phrase in wording]
+        )
+
+    def build_metadesc_prompt(
+        self, product: Product, keyphrase: str, short_sentence: str, avoid: list[str] | None = None
+    ) -> str:
+        return "\n".join([
+            "Write the meta description (the Google search snippet) in Turkish for a handmade jewelry piece.",
+            "Answer with the text only.",
+            "",
+            "Rules:",
+            *(f"- {rule}" for rule in self._seo.rules),
+            f"- {self._structure_rule()}",
+            f"- Focus keyphrase: {keyphrase}",
+            *self._wording_lines(product),
+            *self._fact_lines(),
+            *self._banned_lines(avoid, self._seo.banned),
+            *self._metadesc_example_lines(),
+            "",
+            self._template["color_reminder"],
+            "",
+            f"Short description (do not copy): {short_sentence}",
+            "",
+            *self._product_lines(product),
+        ])
+
+    def _seo_fields(
+        self, product: Product, short_sentence: str
+    ) -> tuple[dict[str, str], list[str], list[str], str]:
+        """(values to write, fields already set, warnings, last meta description prompt sent).
+
+        Set fields are neither generated nor written.
+        """
+        already = [name for name in YOAST_KEYS if product.yoast.get(name, "").strip()]
+        values: dict[str, str] = {}
+        warnings: list[str] = []
+        prompt = ""
+        # A keyphrase already on the product wins: the meta description has to match it.
+        keyphrase = product.yoast.get("focus_keyphrase", "").strip() or self.focus_keyphrase(product)
+        if "focus_keyphrase" not in already:
+            if keyphrase:
+                values["focus_keyphrase"] = keyphrase
+            else:
+                warnings.append(
+                    "focus keyphrase and meta description left out: no product type in config/seo.json for "
+                    f"categories: {', '.join(product.categories) or 'none'}"
+                )
+        if "seo_title" not in already:
+            values["seo_title"] = self.seo_title(product)
+        if "meta_description" not in already and keyphrase:
+
+            def problems(text: str) -> list[str]:
+                return self.metadesc_problems(product, clean_metadesc(text), keyphrase, short_sentence)
+
+            def write(avoid: list[str]) -> str:
+                nonlocal prompt
+                prompt = self.build_metadesc_prompt(product, keyphrase, short_sentence, avoid)
+                return self._intro_writer.write_intro(product, prompt)
+
+            text = clean_metadesc(self._write_checked(write, problems))
+            if remaining := problems(text):
+                warnings.append(f"meta description left out, still invalid after retries: {'; '.join(remaining)}")
+            else:
+                values["meta_description"] = text
+        return values, already, warnings, prompt
+
+    def generate(self, product: Product, *, with_seo: bool = True) -> DescriptionDraft:
         """Raises UnsupportedProduct (before any LLM call) when the short description cannot be built."""
         sentence, short_template_id = self._short.build_with_id(product)
         intro = self.ensure_ending(
@@ -334,7 +453,14 @@ class SuggestionGenerator:
         short_description = "\n".join(
             line for line in (self.ensure_ending(sentence, self._short.symbol), self.build_short_specs(product)) if line
         )
+        seo, seo_already_set, seo_warnings, metadesc_prompt = (
+            self._seo_fields(product, sentence) if with_seo else ({}, [], [], "")
+        )
         return DescriptionDraft(
+            seo=seo,
+            seo_already_set=seo_already_set,
+            seo_warnings=seo_warnings,
+            metadesc_prompt=metadesc_prompt,
             intro=intro,
             specs=specs,
             full_text=full_text,

@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from eyla.models import Product
 
 _REQUIRED_ENV = ("WC_BASE_URL", "WP_USERNAME", "WP_APP_PASSWORD")
+TIMEOUT = 30.0  # seconds per request
 
 
 class WooError(Exception):
@@ -14,16 +15,17 @@ class WooError(Exception):
 
 
 class WooClient:
-    """Client for the WooCommerce REST API. Reads via GET; writes are update_texts and update_content."""
+    """Client for the WooCommerce REST API. Reads via GET; the only write is update_content."""
 
-    def __init__(self, base_url: str, username: str, app_password: str) -> None:
+    def __init__(self, base_url: str, username: str, app_password: str, timeout: float = TIMEOUT) -> None:
         self._base_url = base_url.rstrip("/")
         self._username = username
         self._app_password = app_password
+        self._timeout = timeout
         self._http = httpx.Client(
             base_url=self._base_url,
             auth=httpx.BasicAuth(username, app_password),
-            timeout=30.0,
+            timeout=timeout,
         )
 
     def __repr__(self) -> str:  # equivalent of toString(); no password
@@ -57,14 +59,10 @@ class WooClient:
     def get_product(self, product_id: int) -> Product:
         return Product.from_api(self._get(f"/wp-json/wc/v3/products/{product_id}").json())
 
-    def update_texts(self, product_id: int, description: str, short_description: str) -> None:
-        """PUT /products/<id> with ONLY description and short_description."""
-        self._put(product_id, {"description": description, "short_description": short_description})
-
     def update_content(
         self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
     ) -> None:
-        """One PUT with description, short_description and meta_data ({"key", "value"} items) only."""
+        """PUT /products/<id> with ONLY description, short_description and meta_data ({"key", "value"} items)."""
         self._put(product_id, {
             "description": description, "short_description": short_description, "meta_data": meta_data,
         })
@@ -74,6 +72,10 @@ class WooClient:
             self._http.put(f"/wp-json/wc/v3/products/{product_id}", json=body).raise_for_status()
         except httpx.HTTPStatusError as e:
             raise WooError(f"HTTP {e.response.status_code} while writing texts") from None
+        except httpx.TimeoutException as e:
+            raise WooError(
+                f"{self._timed_out(e)} while writing texts; they may or may not have been saved, check the product"
+            ) from None
         except httpx.RequestError as e:
             raise WooError(f"Connection error: {type(e).__name__}") from None
 
@@ -85,9 +87,14 @@ class WooClient:
             code = e.response.status_code
             hint = {401: "invalid credentials", 403: "forbidden", 404: "address not found"}.get(code, "")
             raise WooError(f"HTTP {code} {hint}".strip()) from None
+        except httpx.TimeoutException as e:
+            raise WooError(self._timed_out(e)) from None
         except httpx.RequestError as e:
             raise WooError(f"Connection error: {type(e).__name__}") from None
         return response
+
+    def _timed_out(self, error: httpx.TimeoutException) -> str:
+        return f"Connection error: no response within {self._timeout:g} seconds ({type(error).__name__})"
 
     def close(self) -> None:
         self._http.close()

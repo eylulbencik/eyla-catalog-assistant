@@ -1,6 +1,5 @@
 """Unattended autofill: write generated texts into empty draft products, never anything else."""
 
-import json
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -12,15 +11,16 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
-from eyla.apply import to_html
+from eyla.apply import build_meta_data, mismatched_fields, print_seo, seo_to_write, to_html
+from eyla.backup import backup_fields
+from eyla.edits import MARKER_KEY
+from eyla.fallback import REVIEW_ONLY_PROVIDERS
 from eyla.generator import DescriptionDraft
 from eyla.models import Product
 from eyla.retry import WriterError
 from eyla.short_description import UnsupportedProduct
 from eyla.woo_client import WooError
 
-MARKER_KEY = "_eyla_generated"
-TEMPLATE_PROVIDER = "template"  # short descriptions come from code templates, not an LLM
 DEFAULT_LIMIT = 10
 
 
@@ -30,6 +30,10 @@ class _Client(Protocol):
     def update_content(
         self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
     ) -> None: ...
+
+
+class _Store(Protocol):
+    def save(self, product_id: int, fields: dict[str, str]) -> None: ...
 
 
 class _Generator(Protocol):
@@ -82,6 +86,7 @@ def _label(product: Product) -> str:
 def run_autofill(
     client: _Client,
     generator: _Generator,
+    store: _Store,
     *,
     write: bool,
     limit: int,
@@ -97,7 +102,7 @@ def run_autofill(
     product is considered, under the same eligibility rules.
 
     A product is skipped (with the reason logged) when required attributes are missing, banned
-    phrases remain after the retries, or it has a material or type the short templates do not know. A failed provider or a
+    phrases remain after the retries, the draft comes from a review-only provider (writes only), or it has a material or type the short templates do not know. A failed provider or a
     failed write counts as an error and the run moves on to the next product.
     """
     result = AutofillResult()
@@ -145,37 +150,63 @@ def run_autofill(
             skip("banned phrases", f"banned phrases remain: {hits}")
             continue
 
+        # A draft comes from one provider, so it covers every LLM field.
+        if write and generator.provider in REVIEW_ONLY_PROVIDERS:
+            skip(f"fallback provider ({generator.provider}), will retry next run")
+            continue
+
         description, short_description = to_html(draft.full_text), to_html(draft.short_description)
 
         if not write:
             console.print(Panel(Text(description), title=f"Would write: {product.id} {product.name}: description"))
             console.print(Panel(Text(short_description), title="short_description"))
+            print_seo(console, draft)
             result.written += 1
             continue
 
+        for warning in draft.seo_warnings:
+            console.print(f"[yellow]Warning:[/yellow] {_label(product)}: {escape(warning)}", highlight=False)
+        for name in draft.seo_already_set:
+            console.print(f"{_label(product)}: {name}: skipped: already set", highlight=False)
+
         try:
             # Generating takes a while: make sure the product was not edited in the meantime.
-            if reason := ineligible_reason(client.get_product(product.id)):
+            current = client.get_product(product.id)
+            if reason := ineligible_reason(current):
                 skip("changed in store", f"changed in store since listing: {reason}")
                 continue
-            marker = {
-                "description": description,
-                "short_description": short_description,
-                "fields": {
-                    "description": {"provider": generator.provider, "model": generator.model},
-                    "short_description": {"provider": TEMPLATE_PROVIDER, "model": draft.short_template_id},
-                },
-                "generated_at": now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            }
-            client.update_content(
-                product.id, description, short_description,
-                [{"key": MARKER_KEY, "value": json.dumps(marker, ensure_ascii=False)}],
+            try:
+                store.save(current.id, backup_fields(current))
+            except Exception as e:  # any backup failure must stop the write
+                result.errors += 1
+                console.print(f"[red]Backup failed[/red] {_label(product)} ({type(e).__name__}): nothing written.")
+                continue
+            seo = seo_to_write(draft, current, console)
+            meta_data = build_meta_data(
+                draft, description, short_description, seo,
+                provider=generator.provider, model=generator.model, now=now(),
             )
+            client.update_content(product.id, description, short_description, meta_data)
         except WooError as e:
             result.errors += 1
             console.print(f"[red]Error[/red] {_label(product)}: {escape(str(e))}", highlight=False)
             continue
-        result.written += 1
+        result.written += 1  # the write happened, so it counts towards the limit even if the check fails
+
+        try:
+            sent = {"description": description, "short_description": short_description, **seo}
+            mismatched = mismatched_fields(sent, client.get_product(product.id))
+        except WooError as e:
+            result.errors += 1
+            console.print(f"[red]Written, not verified[/red] {_label(product)}: {escape(str(e))}", highlight=False)
+            continue
+        if mismatched:
+            result.errors += 1
+            console.print(
+                f"[red]Written, but the store does not match[/red] {_label(product)}: {', '.join(mismatched)}",
+                highlight=False,
+            )
+            continue
         console.print(f"[green]Written[/green] {_label(product)} ({generator.provider})", highlight=False)
 
     console.print(f"[bold]{result.summary(write)}[/bold]", highlight=False)

@@ -1,7 +1,9 @@
 import difflib
 import html
+import json
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Protocol
 
@@ -10,11 +12,16 @@ from rich.table import Table
 from rich.text import Text
 
 from eyla.backup import backup_fields
-from eyla.generator import SuggestionGenerator
+from eyla.drafts import DraftStore, SavedDraft
+from eyla.edits import MARKER_KEY, parse_marker
+from eyla.fallback import FALLBACK_WARNING
+from eyla.generator import DescriptionDraft, SuggestionGenerator
 from eyla.models import Product
+from eyla.seo import CODE_FIELDS, CODE_PROVIDER, YOAST_KEYS
 from eyla.short_description import UnsupportedProduct
 
 CONFIRM_PROMPT = "Write to the store? [y/N] "
+TEMPLATE_PROVIDER = "template"  # short descriptions come from code templates, not an LLM
 
 
 class Outcome(Enum):
@@ -29,7 +36,9 @@ class Outcome(Enum):
 
 class _Client(Protocol):
     def get_product(self, product_id: int) -> Product: ...
-    def update_texts(self, product_id: int, description: str, short_description: str) -> None: ...
+    def update_content(
+        self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
+    ) -> None: ...
 
 
 class _Store(Protocol):
@@ -54,6 +63,101 @@ def normalize_html(value: str) -> str:
     return value.strip()
 
 
+def print_seo(console: Console, draft: DescriptionDraft) -> None:
+    """The three Yoast fields of a draft: the new value, "already set", or left out; then warnings."""
+    table = Table(title="Yoast SEO")
+    table.add_column("Field")
+    table.add_column("New", ratio=1)
+    for name in YOAST_KEYS:
+        if name in draft.seo_already_set:
+            value = "skipped: already set"
+        else:
+            value = draft.seo.get(name, "(left out)")
+        table.add_row(name, Text(value))
+    console.print(table)
+    for warning in draft.seo_warnings:
+        console.print(Text(f"Warning: {warning}", style="yellow"))
+
+
+def seo_to_write(draft: DescriptionDraft, current: Product, console: Console) -> dict[str, str]:
+    """The draft's Yoast values minus any field that was filled in the store while we were working."""
+    taken = [name for name in draft.seo if current.yoast.get(name, "").strip()]
+    for name in taken:
+        console.print(f"{name}: skipped: already set", highlight=False)
+    return {name: value for name, value in draft.seo.items() if name not in taken}
+
+
+def build_meta_data(
+    draft: DescriptionDraft,
+    description: str,
+    short_description: str,
+    seo: dict[str, str],
+    *,
+    provider: str | None,
+    model: str | None,
+    now: datetime,
+    previous: str | None = None,
+) -> list[dict[str, str]]:
+    """The meta_data of the write: the Yoast keys, then the `_eyla_generated` marker.
+
+    `previous` is the product's old marker: Yoast entries of fields not written this time are kept,
+    so `eyla edits` can still measure them.
+    """
+    llm = {"provider": provider, "model": model}
+    values = {"description": description, "short_description": short_description}
+    fields = {
+        "description": llm,
+        "short_description": {"provider": TEMPLATE_PROVIDER, "model": draft.short_template_id},
+    }
+    old = (parse_marker(previous) if previous else None) or {}
+    for name in YOAST_KEYS:
+        if name in seo:
+            values[name] = seo[name]
+            fields[name] = {"provider": CODE_PROVIDER, "model": ""} if name in CODE_FIELDS else llm
+        elif name in old and name in old.get("fields", {}):
+            values[name], fields[name] = old[name], old["fields"][name]
+    marker = {**values, "fields": fields, "generated_at": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return [
+        *({"key": YOAST_KEYS[name], "value": value} for name, value in seo.items()),
+        {"key": MARKER_KEY, "value": json.dumps(marker, ensure_ascii=False)},
+    ]
+
+
+def mismatched_fields(sent: dict[str, str], fetched: Product) -> dict[str, str]:
+    """{field: stored value} for every sent field the store does not hold as sent."""
+    stored = {
+        "description": fetched.description, "short_description": fetched.short_description, **fetched.yoast,
+    }
+    return {
+        name: stored.get(name, "")
+        for name, value in sent.items()
+        if normalize_html(stored.get(name, "")) != normalize_html(value)
+    }
+
+
+def _saved_draft(
+    drafts: DraftStore, product: Product, fresh: bool, wanted_provider: str | None, console: Console
+) -> SavedDraft | None:
+    """The saved draft to write, or None after saying why a new one is generated."""
+    if fresh:
+        reason = "--fresh was given"
+    else:
+        found = drafts.load(product)
+        if isinstance(found, str):
+            reason = found
+        elif wanted_provider and found.provider != wanted_provider:
+            reason = f"The saved draft is from {found.provider}, not from {wanted_provider}"
+        else:
+            console.print(f"Using saved draft from {found.created_at:%Y-%m-%d %H:%M} UTC", highlight=False)
+            if found.provider:
+                console.print(f"Written by: {found.provider}", highlight=False)
+            if found.fell_back:
+                console.print(f"[yellow]{FALLBACK_WARNING}[/yellow]")
+            return found
+    console.print(f"{reason}; generating a new draft.", highlight=False)
+    return None
+
+
 def apply_description(
     client: _Client,
     generator: SuggestionGenerator,
@@ -64,17 +168,39 @@ def apply_description(
     ask: Callable[[str], str],
     console: Console,
     report: Callable[[Console], None] = lambda console: None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    drafts: DraftStore | None = None,
+    fresh: bool = False,
+    wanted_provider: str | None = None,
 ) -> Outcome:
     """Preview a generated description and, only when approved, write it to the store.
 
     Order is fixed: preview -> banned check -> (dry run stops) -> confirm -> backup -> write -> verify.
+
+    Every new draft that is previewed is saved in `drafts`; a write reuses it while the product is
+    unchanged, unless `fresh` or `wanted_provider` asks for another one.
     """
     product = client.get_product(product_id)
-    try:
-        draft = generator.generate(product)
-    except UnsupportedProduct as e:
-        console.print(f"[red]Refusing to write: unsupported product: {e}[/red]", highlight=False)
-        return Outcome.UNSUPPORTED
+    saved = _saved_draft(drafts, product, fresh, wanted_provider, console) if drafts and write else None
+    if saved:
+        draft, provider, model = saved.draft, saved.provider, saved.model
+    else:
+        try:
+            draft = generator.generate(product)
+        except UnsupportedProduct as e:
+            if drafts:
+                drafts.delete(product.id)
+            console.print(f"[red]Refusing to write: unsupported product: {e}[/red]", highlight=False)
+            return Outcome.UNSUPPORTED
+        provider, model = getattr(generator, "provider", None), getattr(generator, "model", None)
+        if drafts:
+            if draft.banned_hits:  # it could never be written; the next run should generate again
+                drafts.delete(product.id)
+            else:
+                drafts.save(
+                    product, draft, provider=provider, model=model, created_at=now(),
+                    fell_back=getattr(generator, "fell_back", False),
+                )
     new = {
         "description": to_html(draft.full_text),
         "short_description": to_html(draft.short_description),
@@ -88,7 +214,9 @@ def apply_description(
         table.add_row(Text(old[field] or "(empty)"), Text(new[field]))
         console.print(table)
 
-    report(console)
+    print_seo(console, draft)
+    if not saved:
+        report(console)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
     if draft.banned_hits:
@@ -103,26 +231,34 @@ def apply_description(
         console.print("Cancelled: nothing written.")
         return Outcome.DECLINED
 
+    current = client.get_product(product.id)  # generating and confirming take a while
     try:
-        store.save(product.id, backup_fields(product))
+        store.save(current.id, backup_fields(current))
     except Exception as e:  # any backup failure must stop the write
         console.print(f"[red]Backup failed ({type(e).__name__}): nothing written.[/red]")
         return Outcome.BACKUP_FAILED
 
-    client.update_texts(product.id, new["description"], new["short_description"])
+    seo = seo_to_write(draft, current, console)
+    meta_data = build_meta_data(
+        draft, new["description"], new["short_description"], seo,
+        provider=provider, model=model,
+        now=now(), previous=current.eyla_generated,
+    )
+    client.update_content(product.id, new["description"], new["short_description"], meta_data)
 
-    fetched = client.get_product(product.id)
-    stored = {"description": fetched.description, "short_description": fetched.short_description}
-    mismatched = [f for f in new if normalize_html(stored[f]) != normalize_html(new[f])]
+    sent = {**new, **seo}
+    mismatched = mismatched_fields(sent, client.get_product(product.id))
     if mismatched:
         console.print("[red]Written, but the stored text does not match what was sent. Check the store.[/red]")
-        for field in mismatched:
+        for field, stored in mismatched.items():
             diff = difflib.unified_diff(
-                [repr(line) for line in normalize_html(new[field]).splitlines(keepends=True)],
-                [repr(line) for line in normalize_html(stored[field]).splitlines(keepends=True)],
+                [repr(line) for line in normalize_html(sent[field]).splitlines(keepends=True)],
+                [repr(line) for line in normalize_html(stored).splitlines(keepends=True)],
                 f"{field} sent (normalized)", f"{field} stored (normalized)", lineterm="",
             )
             console.print(Text("\n".join(diff)))
         return Outcome.MISMATCH
+    if drafts:
+        drafts.delete(product.id)
     console.print("[green]Written and verified: stored texts match.[/green]")
     return Outcome.WRITTEN

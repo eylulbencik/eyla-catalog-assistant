@@ -10,9 +10,11 @@ from statistics import fmean
 from typing import Any
 
 from eyla.models import Product
+from eyla.seo import YOAST_KEYS
 
 MARKER_KEY = "_eyla_generated"
-FIELDS = ("description", "short_description")
+TEXT_FIELDS = ("description", "short_description")  # every marker has these
+FIELDS = (*TEXT_FIELDS, *YOAST_KEYS)  # Yoast fields only when the marker recorded them
 UNKNOWN_PROVIDER = "unknown"
 LEGACY_PROVIDER = "unknown-legacy"  # short_description of old markers: one provider was stored for all fields
 
@@ -101,11 +103,14 @@ def parse_marker(raw: str) -> dict[str, Any] | None:
 
 def field_sources(marker: dict[str, Any]) -> dict[str, tuple[str, str]]:
     """(provider, model) per field. Old markers hold one provider for everything: it is kept for the
-    description, and the short description (a template, whatever the marker says) is `unknown-legacy`."""
+    description, and the short description (a template, whatever the marker says) is `unknown-legacy`.
+
+    Yoast fields are listed only when the marker holds them."""
     if "fields" in marker:
         return {
             f: (marker["fields"].get(f, {}).get("provider") or UNKNOWN_PROVIDER, marker["fields"].get(f, {}).get("model", ""))
             for f in FIELDS
+            if f in TEXT_FIELDS or f in marker
         }
     return {
         "description": (marker.get("provider") or UNKNOWN_PROVIDER, marker.get("model", "")),
@@ -113,18 +118,27 @@ def field_sources(marker: dict[str, Any]) -> dict[str, tuple[str, str]]:
     }
 
 
+def current_texts(product: Product) -> dict[str, str]:
+    """What the store holds now, per field."""
+    return {
+        "description": product.description,
+        "short_description": product.short_description,
+        **{f: product.yoast.get(f, "") for f in YOAST_KEYS},
+    }
+
+
 def analyze_product(product: Product) -> ProductEdit | None:
     """Edit metrics for one product, or None when it has no readable `_eyla_generated` marker."""
     if product.eyla_generated is None or (marker := parse_marker(product.eyla_generated)) is None:
         return None
-    current = {"description": product.description, "short_description": product.short_description}
+    current = current_texts(product)
     sources = field_sources(marker)
     return ProductEdit(
         id=product.id, name=product.name, status=product.status,
         generated_at=marker.get("generated_at", ""),
         fields={
-            f: replace(compare_field(marker.get(f, ""), current[f]), provider=sources[f][0], model=sources[f][1])
-            for f in FIELDS
+            f: replace(compare_field(marker.get(f, ""), current[f]), provider=provider, model=model)
+            for f, (provider, model) in sources.items()
         },
     )
 
@@ -132,8 +146,8 @@ def analyze_product(product: Product) -> ProductEdit | None:
 @dataclass(frozen=True)
 class Summary:
     count: int
-    unchanged_pct: float  # products with both fields unchanged
-    avg_edit_rate: dict[str, float]
+    unchanged_pct: float  # products with every field unchanged
+    avg_edit_rate: dict[str, float | None]  # None: no product has that field
 
 
 def summarize(edits: list[ProductEdit]) -> Summary:
@@ -142,7 +156,10 @@ def summarize(edits: list[ProductEdit]) -> Summary:
     return Summary(
         count=len(edits),
         unchanged_pct=100 * sum(e.unchanged for e in edits) / len(edits),
-        avg_edit_rate={f: fmean(e.fields[f].edit_rate for e in edits) for f in FIELDS},
+        avg_edit_rate={
+            f: fmean(rates) if (rates := [e.fields[f].edit_rate for e in edits if f in e.fields]) else None
+            for f in FIELDS
+        },
     )
 
 
@@ -157,8 +174,8 @@ def summarize_by_field_provider(edits: list[ProductEdit]) -> dict[tuple[str, str
     """One row per (field, provider), in field order and then provider name."""
     groups: dict[tuple[str, str], list[FieldEdit]] = defaultdict(list)
     for e in edits:
-        for f in FIELDS:
-            groups[(f, e.fields[f].provider)].append(e.fields[f])
+        for f, edit in e.fields.items():
+            groups[(f, edit.provider)].append(edit)
     return {
         key: FieldSummary(
             count=len(group),
