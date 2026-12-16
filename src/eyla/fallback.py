@@ -7,8 +7,6 @@ from eyla.models import Product
 from eyla.retry import NETWORK_ERRORS, WriterError
 
 
-# Good enough to review, not to publish unread: autofill leaves these products for a later run.
-REVIEW_ONLY_PROVIDERS = frozenset({"groq"})
 FALLBACK_WARNING = "Fallback provider wrote this draft, read carefully."
 
 

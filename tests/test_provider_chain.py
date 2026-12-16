@@ -1,4 +1,6 @@
-"""Gemini -> Gemini lite -> Groq, the autofill publishing rule, and the structure guard."""
+"""Gemini -> Gemini lite -> Groq, publishing, and the structure guard."""
+
+import json
 
 import groq
 import httpx
@@ -19,6 +21,7 @@ from eyla.drafts import DraftStore
 from eyla.fallback import FallbackGenerator
 from eyla.gemini_writer import DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL, GeminiError, GeminiIntroWriter
 from eyla.generator import SuggestionGenerator
+from eyla.groq_writer import DEFAULT_MODEL as DEFAULT_GROQ_MODEL
 from eyla.groq_writer import GroqError
 from eyla.retry import WriterError
 
@@ -120,20 +123,13 @@ def autofill(provider, client, *, write=True):
     return result, console.export_text()
 
 
-def test_autofill_does_not_write_what_groq_wrote():
-    client = FakeClient([make_product(1), make_product(2)])
-    result, log = autofill("groq", client)
-    assert client.writes == [] and result.written == 0 and result.errors == 0
-    assert result.skipped["fallback provider (groq), will retry next run"] == 2
-    assert "fallback provider (groq), will retry next run" in log and not result.all_failed
-
-
-@pytest.mark.parametrize("provider", ["gemini", "gemini-lite"])
-def test_autofill_writes_what_either_gemini_model_wrote(provider):
+@pytest.mark.parametrize("provider", ["gemini", "gemini-lite", "groq"])
+def test_autofill_writes_what_any_provider_wrote_and_records_it(provider):
     client = FakeClient([make_product(1)])
     result, _ = autofill(provider, client)
-    assert result.written == 1
-    assert f'"provider": "{provider}"' in client.writes[0][3][-1]["value"]
+    assert result.written == 1 and not result.skipped
+    fields = json.loads(client.writes[0][3][-1]["value"])["fields"]
+    assert fields["description"] == {"provider": provider, "model": "test-model"}
 
 
 @pytest.mark.parametrize("fresh_preview", [True, False], ids=["generated", "saved"])
@@ -159,7 +155,7 @@ def test_apply_still_warns_about_groq_and_asks(tmp_path, fresh_preview):
 
 # --- structure guard -----------------------------------------------------------------------------
 
-STRUCTURES = ["iki katmanlı", "katmanlı", "çift sıra", "iki sıra", "üç sıra"]
+STRUCTURES = ["iki katmanlı", "katmanlı", "çift sıra", "iki sıra", "üç sıra", "zincir"]
 
 
 def build(writer=None) -> SuggestionGenerator:
@@ -222,3 +218,32 @@ def test_an_invented_structure_that_stays_blocks_the_write_after_three_retries()
 def test_the_meta_description_is_checked_for_structure():
     found = build().metadesc_problems(named("Ametist Bileklik", "Ametist"), "üç sıra ametist", "ametist", "")
     assert "forbidden wording: üç sıra" in found
+
+
+# --- chain wording -------------------------------------------------------------------------------
+
+NO_CHAIN_RULE = "Never describe the necklace as a chain"
+
+
+def test_chain_wording_with_suffixes_is_a_violation_unless_the_name_has_it():
+    assert violations("Ametist Kolye", "İnce zinciriyle zarif.") == {"zincir"}
+    assert violations("Ametist ZİNCİRLİ Kolye", "İnce zinciriyle zarif.") == set()
+
+
+def test_the_intro_prompt_forbids_calling_the_necklace_a_chain():
+    generator = build()
+    assert NO_CHAIN_RULE in generator.build_prompt(named("Ametist Kolye", "Ametist"))
+    assert NO_CHAIN_RULE not in generator.build_prompt(named("Ametist Zincir Kolye", "Ametist"))
+
+
+def test_an_extension_chain_attribute_does_not_allow_chain_wording_or_block_the_specs():
+    product = named("Ametist Kolye", "Ametist").model_copy(update={"extension_chain": ["5 cm"]})
+    draft = build(Scripted("Zincir detaylı bir kolye.", "Sade bir kolye.")).generate(product)
+    assert "Uzatma zinciri: 5 cm" in draft.full_text and draft.banned_hits == []
+    assert draft.intro.startswith("Sade")
+
+
+def test_env_example_names_the_groq_default():
+    example = (eyla.PROJECT_DIR / ".env.example").read_text(encoding="utf-8")
+    assert DEFAULT_GROQ_MODEL == "openai/gpt-oss-120b"
+    assert f"GROQ_MODEL={DEFAULT_GROQ_MODEL}" in example.splitlines()

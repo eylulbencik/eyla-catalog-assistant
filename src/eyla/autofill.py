@@ -14,7 +14,6 @@ from rich.text import Text
 from eyla.apply import build_meta_data, mismatched_fields, print_seo, seo_to_write, to_html
 from eyla.backup import backup_fields
 from eyla.edits import MARKER_KEY, TEXT_FIELDS, parse_marker
-from eyla.fallback import REVIEW_ONLY_PROVIDERS
 from eyla.generator import DescriptionDraft
 from eyla.models import Product
 from eyla.retry import WriterError
@@ -108,7 +107,7 @@ def run_autofill(
     product is considered, under the same eligibility rules.
 
     A product is skipped (with the reason logged) when required attributes are missing, banned
-    phrases remain after the retries, the draft comes from a review-only provider (writes only), or it has a material or type the short templates do not know. A failed provider or a
+    phrases remain after the retries, or it has a material or type the short templates do not know. A failed provider or a
     failed write counts as an error and the run moves on to the next product.
     """
     result = AutofillResult()
@@ -154,11 +153,6 @@ def run_autofill(
         if draft.banned_hits:
             hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
             skip("banned phrases", f"banned phrases remain: {hits}")
-            continue
-
-        # A draft comes from one provider, so it covers every LLM field.
-        if write and generator.provider in REVIEW_ONLY_PROVIDERS:
-            skip(f"fallback provider ({generator.provider}), will retry next run")
             continue
 
         description, short_description = to_html(draft.full_text), to_html(draft.short_description)

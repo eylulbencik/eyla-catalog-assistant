@@ -26,9 +26,20 @@ Each draft is written by one provider from start to finish. The chain is:
 
 Server errors, network errors and timeouts are retried 3 times before moving on; HTTP 429 (quota) only once. `--provider` forces one provider, without fallback. Both Gemini writers use `GEMINI_API_KEY`.
 
-**Groq output is never published automatically.** Groq is the last resort and its text needs a human reader, so `autofill --write` does not write a product whose texts Groq wrote; it reports `fallback provider (groq), will retry next run` and leaves the draft untouched for a later run. `apply --write` still allows it: it shows a warning and asks y/N.
+**Structure words:** `iki katmanlı`, `katmanlı`, `çift sıra`, `iki sıra`, `üç sıra` and `zincir` (chain) may appear in generated text only if the product name contains them (`structure_guard` in `config/description_template.json`).
 
-**Structure words:** `iki katmanlı`, `katmanlı`, `çift sıra`, `iki sıra` and `üç sıra` may appear in generated text only if the product name contains them (`structure_guard` in `config/description_template.json`).
+## Provider choice
+Gemini main → Gemini lite → Groq `gpt-oss-120b`.
+
+The Groq model was compared on 4 products (52540, 52573, 52588, 52526):
+
+| Model | Result |
+|---|---|
+| `gpt-oss-20b` | returned empty responses |
+| `qwen3.8-27b` | repeated the same template across products |
+| `gpt-oss-120b` | most natural Turkish, but once invented a chain detail, now blocked by a guard |
+
+Since `gpt-oss-120b` passed, `autofill --write` publishes its text like Gemini's. Provider and model are recorded per field in `_eyla_generated`, so `eyla edits` can compare them, and `apply` still warns when a fallback provider wrote a draft.
 
 ## Setup
 ```bash
@@ -42,7 +53,7 @@ uv run pytest
 `.github/workflows/autofill.yml` runs `eyla autofill --limit 5` every 30 minutes (GitHub only runs schedules from the default branch). It runs the tests first and stops if they fail. Scheduled runs use `--write`. A manual run (Actions → Autofill → Run workflow) is a dry run unless the `write` box is ticked. Runs never overlap and are cut off after 10 minutes.
 
 - **Saved drafts:** `eyla draft <id>` and `eyla apply <id>` save the draft to `data/drafts/<id>.json`. `apply <id> --write` shows and writes that draft, after the usual y/N, while the product's name, categories, attributes and modification date are unchanged; otherwise it says why and generates a new one. `--fresh` forces a new one, and is also needed after editing the config files, which are not part of that check. The file is deleted after a verified write. Autofill does not use saved drafts.
-- **SEO only:** `eyla seo <id>` fills only the empty Yoast fields (keyphrase, title, meta description) of a published or draft product; `eyla seo --all-missing [--limit N]` lists every product with an empty one and works through them by id, 5 by default (products with nothing that can be filled do not count). It is a dry run unless `--write` is given, which asks y/N per product, backs up the old values, sends only `meta_data`, and re-fetches to verify. Descriptions are never sent. `--fresh`, `--provider` and saved drafts (`data/drafts/seo/`) work as in `apply`; Groq output is allowed here after the y/N, with the fallback warning. The new fields are merged into `_eyla_generated`. A marker holding only SEO fields does not stop autofill from filling that product's texts later.
+- **SEO only:** `eyla seo <id>` fills only the empty Yoast fields (keyphrase, title, meta description) of a published or draft product; `eyla seo --all-missing [--limit N]` lists every product with an empty one and works through them by id, 5 by default (products with nothing that can be filled do not count). It is a dry run unless `--write` is given, which asks y/N per product, backs up the old values, sends only `meta_data`, and re-fetches to verify. Descriptions are never sent. `--fresh`, `--provider` and saved drafts (`data/drafts/seo/`) work as in `apply`; Fallback providers' output is shown with a warning before the y/N. The new fields are merged into `_eyla_generated`. A marker holding only SEO fields does not stop autofill from filling that product's texts later.
 - **Draft-only rule:** autofill only touches products with status `draft` whose description and short description are both empty. Published products and products with any existing text are never changed. It also skips products with missing required attributes or banned phrases in the generated text, and re-checks a product right before writing in case it was edited meanwhile.
 - **Short description:** built from templates in `config/short_description.json`, with no LLM: material terms (`tas-turu`), pearl shape (`inci-formu`, else a shape word in the name) and the category type fill one sentence, then ` 🐚` and the spec line. A product with an unknown material or type is skipped with a reason. Only the long-description intro is written by the LLM.
 - **Yoast SEO:** `_yoast_wpseo_focuskw` (lowercase "<main material> <type>"; type from `category_types` in `config/seo.json`) and `_yoast_wpseo_title` ("<name> | <brand>", brand from `config/seo.json`, at most 60 characters) are built by code; `_yoast_wpseo_metadesc` is written by the same LLM provider as the intro (120–155 characters, keyphrase exactly once and starting within the first 70, all few-shot examples in `config/seo.json` sent for every product, no emoji or hashtags, same phrase guards plus its own `banned` list there; left out with a warning if still invalid after 3 retries). Only empty fields are filled; other `_yoast_*` keys are never touched. `apply --write` and autofill send them in the same PUT as the texts, after saving the old values to the backup database, and re-fetch to verify. In GitHub Actions that database is discarded with the runner.

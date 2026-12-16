@@ -49,7 +49,8 @@
   "color_reminder": "Reminder (applies even if the examples above do otherwise): do not mention any color or tone unless the color word appears in the product title or attributes below.",
   "intro_conditional_rules": {
     "series_name": "The product name contains the series name '{series}'. You may use it once, exactly as written; never write the full product name.",
-    "structure": "The product name marks the structure ({structure}). The intro must mention that structure, as the name states it."
+    "structure": "The product name marks the structure ({structure}). The intro must mention that structure, as the name states it.",
+    "no_chain": "Never describe the necklace as a chain (zincir)."
   },
   "structure_keywords": [
     "set",
@@ -58,7 +59,7 @@
     "kolye & bileklik"
   ],
   "structure_guard": {
-    "phrases": ["iki katmanlı", "katmanlı", "çift sıra", "iki sıra", "üç sıra"],
+    "phrases": ["iki katmanlı", "katmanlı", "çift sıra", "iki sıra", "üç sıra", "zincir"],
     "rule": "Never describe a structure that is not in the product name: use {phrases} only if the product name contains those words."
   },
   "intro_class_rules": {

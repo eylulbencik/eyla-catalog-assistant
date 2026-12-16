@@ -124,6 +124,8 @@ class SuggestionGenerator:
             rules["series_name"] = conditional["series_name"].format(series=series)
         if structure := self.structure_words(product):
             rules["structure"] = conditional["structure"].format(structure=", ".join(structure))
+        if not self._has_banned_match(lower_tr(product.name), "zincir"):
+            rules["no_chain"] = conditional["no_chain"]
         return {key: value for key, value in rules.items() if value is not None}
 
     @staticmethod
