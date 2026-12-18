@@ -32,7 +32,7 @@ def _words(text: str) -> str:
     return " ".join(re.findall(r"\w+", lower_tr(text)))
 
 
-def _is_emoji(char: str) -> bool:
+def is_emoji(char: str) -> bool:
     return unicodedata.category(char) == "So" or ord(char) >= 0x1F000 or char in "️⃣"
 
 
@@ -57,6 +57,10 @@ class SeoBuilder:
     def banned(self) -> list[str]:
         """Phrases banned in the meta description only, on top of banned_phrases.json."""
         return self._cfg["metadesc"]["banned"]
+
+    @property
+    def pendant_rule(self) -> str:
+        return self._cfg["metadesc"]["pendant_rule"]
 
     @property
     def examples(self) -> list[dict[str, Any]]:
@@ -96,7 +100,7 @@ class SeoBuilder:
             found.append(f'the focus keyphrase "{keyphrase}" must appear exactly once, found {len(starts)}')
         if starts and starts[0] >= cfg["keyphrase_start_within"]:
             found.append(f"the focus keyphrase must start within the first {cfg['keyphrase_start_within']} characters")
-        if any(_is_emoji(char) for char in text):
+        if any(is_emoji(char) for char in text):
             found.append("contains emoji")
         if "#" in text:
             found.append("contains a hashtag")

@@ -17,6 +17,36 @@ def lower_tr(text: str) -> str:
     return text.replace("İ", "i").replace("I", "ı").lower()
 
 
+def pearl_shapes_from_name(name: str, shape_words: list[str]) -> list[str]:
+    """The shape words found in the product name, as whole words, case-insensitive (Turkish-aware),
+    each once, in the order they appear in the name. The only source of pearl shape."""
+    folded = fold(name)
+    found: list[tuple[int, str]] = []
+    for word in shape_words:
+        if match := re.search(rf"(?<!\w){re.escape(fold(word))}(?!\w)", folded):
+            found.append((match.start(), lower_tr(word)))
+    return [word for _, word in sorted(found)]
+
+
+def split_pearl_shapes(
+    name: str, shape_words: list[str], pendant_words: list[str]
+) -> tuple[list[str], list[str]]:
+    """(shapes of the pearls, shapes of the pendant only), each in name order, without repeats.
+
+    A shape word directly followed by a pendant word ("Barok Uçlu ...", "barok uç") describes the
+    pendant alone. A shape that also appears elsewhere in the name counts for the pearls too.
+    """
+    folded = fold(name)
+    pendant = "|".join(re.escape(fold(word)) for word in pendant_words)
+    general: list[tuple[int, str]] = []
+    on_pendant: list[tuple[int, str]] = []
+    for word in shape_words:
+        for match in re.finditer(rf"(?<!\w){re.escape(fold(word))}(?!\w)(\s+(?:{pendant})(?!\w))?", folded):
+            (on_pendant if match.group(1) else general).append((match.start(), lower_tr(word)))
+    order = lambda found: list(dict.fromkeys(word for _, word in sorted(found)))  # noqa: E731
+    return order(general), order(on_pendant)
+
+
 def capitalize_tr(text: str) -> str:
     if not text:
         return text
@@ -38,6 +68,11 @@ class ShortDescriptionBuilder:
     @property
     def symbol(self) -> str:
         return self._cfg["symbol"]
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The LLM short sentence settings: limits, praise adjectives, prompt rules, examples."""
+        return self._cfg
 
     @property
     def type_priority(self) -> list[str]:
@@ -74,15 +109,22 @@ class ShortDescriptionBuilder:
             return "mixed"
         return "stone" if has_stone else "pearl"
 
+    def shapes(self, product: Product) -> list[str]:
+        """Every shape word of the name, pendant shapes included (these become tags)."""
+        return pearl_shapes_from_name(product.name, self._cfg["shape_words"])
+
+    def split_shapes(self, product: Product) -> tuple[list[str], list[str]]:
+        """(shapes of the pearls, shapes of the pendant only)."""
+        return split_pearl_shapes(product.name, self._cfg["shape_words"], self._cfg["pendant_words"])
+
     def shape(self, product: Product) -> str:
-        """Pearl shape from the pearl_shape attribute; else a shape word in the product name."""
-        if product.pearl_shape:
-            return " ve ".join(lower_tr(s) for s in product.pearl_shape)
-        name = fold(product.name)
-        for word in self._cfg["shape_words"]:
-            if re.search(rf"(?<!\w){re.escape(fold(word))}", name):
-                return word
-        return ""
+        """The pearl shapes joined for a sentence ("barok ve oval"), or "". A pendant-only shape is left out."""
+        return " ve ".join(self.split_shapes(product)[0])
+
+    def material_phrase(self, product: Product) -> str:
+        """The materials as one phrase for the prompt ("gerçek tatlı su incileri ve hematit taşları")."""
+        shape = self.shape(product) if self._cfg["pearl_term"] in (terms := self.materials(product)) else ""
+        return _join([self._form(term, "base", shape) for term in terms])
 
     def _form(self, term: str, form: str, shape: str) -> str:
         template = self._materials[fold(term)][1][form]

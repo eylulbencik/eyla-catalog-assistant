@@ -36,7 +36,7 @@
     "product_name": "Do not repeat the full product name; start naturally, e.g. 'Bu bileklik'.",
     "must_end_with": "✨",
     "pearl_term": "gerçek tatlı su incisi",
-    "pearl_shape": "If the product name contains a pearl shape word (barok, amorf, oval, yuvarlak), put it right before the pearl term, e.g. 'gerçek barok tatlı su incisi'.",
+    "pearl_shape": "If the product name contains a pearl shape word (barok, amorf, oval, yuvarlak), put it right before the pearl term, e.g. 'gerçek barok tatlı su incisi', unless the product data says only the pendant has that shape; then never apply it to the other pearls.",
     "no_clasp": "Do not mention the clasp type (kilit) in the intro; it belongs only in the specs.",
     "no_metal": "Do not mention the metal or stainless steel (çelik, paslanmaz çelik) in the intro; they belong only in the specs.",
     "pearl_term_max_uses": 1,
@@ -44,7 +44,7 @@
     "no_meanings": "Never write what a stone means or symbolizes; a fixed meaning line is added after the intro by the system.",
     "no_colors": "Never mention colors or tones (renk, ton, and any color word such as pembe, mavi, krem) unless that color word appears in the product title or attributes.",
     "no_health_claims": "No health or energy claims about the materials: never say şifa, enerji, negatif, iyileştir.",
-    "craft_description": "Describe the craft only as designing and stringing by hand (tasarlamak, dizmek, el emeği); never as shaping, carving, polishing or processing the stones. Design applies to the piece itself ('bu tasarım'), never to the stones or pearls (never 'taşlarını tasarlayıp', 'incileri tasarladık')."
+    "craft_description": "Describe the craft only as stringing and preparing by hand (dizmek, hazırlamak, el emeği); never as shaping, carving, polishing or processing the stones. Never use any form of 'tasarla' (tasarlandı, tasarladık, tasarlar, tasarlanmış...), whatever the subject; the noun 'tasarım' is fine ('bu tasarım')."
   },
   "color_reminder": "Reminder (applies even if the examples above do otherwise): do not mention any color or tone unless the color word appears in the product title or attributes below.",
   "intro_conditional_rules": {
@@ -105,14 +105,14 @@
   },
   "production_facts": [
     "İnciler ve doğal taşlar hazır olarak temin edilir; biz onları şekillendirmeyiz, kesmeyiz, işlemeyiz.",
-    "Biz tasarlarız ve taşları/incileri tek tek elde dizeriz.",
+    "Biz taşları/incileri tek tek elde dizeriz.",
     "Takıları tek bir kişi kendi eliyle yapar; usta, ustalar, ekip, çalışan, zanaatkâr yoktur.",
-    "Anlatım 'biz' dilinde olabilir (ör. 'özenle tasarladık', 'elde dizdik')."
+    "Anlatım 'biz' dilinde olabilir (ör. 'özenle hazırladık', 'elde dizdik')."
   ],
   "craft_phrases": [
     "el işçiliğiyle özenle hazırlandı",
     "tek tek elde dizildi",
-    "atölyemizde sevgiyle tasarlandı",
+    "atölyemizde sevgiyle hazırlandı",
     "incelikle elde hazırlandı"
   ],
   "spec_labels": {

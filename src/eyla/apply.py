@@ -15,14 +15,14 @@ from eyla.backup import backup_fields
 from eyla.drafts import DraftStore, SavedDraft
 from eyla.edits import MARKER_KEY, parse_marker
 from eyla.fallback import FALLBACK_WARNING
-from eyla.generator import DescriptionDraft, SuggestionGenerator
+from eyla.generator import SHORT_FALLBACK, SHORT_LLM, DescriptionDraft, SuggestionGenerator
 from eyla.models import Product
 from eyla.seo import CODE_FIELDS, CODE_PROVIDER, YOAST_KEYS
 from eyla.short_description import UnsupportedProduct
 from eyla.tags import TAGS_FIELD, TAGS_PROVIDER, resolve_tag_ids, same_tags
 
 CONFIRM_PROMPT = "Write to the store? [y/N] "
-TEMPLATE_PROVIDER = "template"  # short descriptions come from code templates, not an LLM
+TEMPLATE_PROVIDER = "template"  # drafts saved before the LLM wrote the short description
 
 
 class Outcome(Enum):
@@ -132,10 +132,11 @@ def build_meta_data(
     """
     llm = {"provider": provider, "model": model}
     values = {"description": description, "short_description": short_description}
-    fields = {
-        "description": llm,
-        "short_description": {"provider": TEMPLATE_PROVIDER, "model": draft.short_template_id},
-    }
+    short = {
+        SHORT_LLM: llm,  # same provider as the intro
+        SHORT_FALLBACK: {"provider": SHORT_FALLBACK, "model": draft.short_template_id},
+    }.get(draft.short_source, {"provider": TEMPLATE_PROVIDER, "model": draft.short_template_id})
+    fields = {"description": llm, "short_description": short}
     old = (parse_marker(previous) if previous else None) or {}
     for name in YOAST_KEYS:
         if name in seo:

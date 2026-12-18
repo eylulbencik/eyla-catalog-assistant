@@ -88,11 +88,11 @@ def test_a_429_after_other_errors_still_gets_only_one_retry():
 
 def test_quota_on_the_main_model_falls_through_to_lite():
     main, main_calls, _ = gemini_with(*[genai_errors.APIError(429, {})] * 2)
-    lite, lite_calls, _ = gemini_with("Sade bir tasarım.", "x")
+    lite, lite_calls, _ = gemini_with("Sade bir tasarım.", "x", "x", "x")  # intro, then 3 short tries
     chain = FallbackGenerator([("gemini", single_generator(main)), ("gemini-lite", single_generator(lite))])
     draft = chain.generate(make_product())
     assert chain.provider == "gemini-lite" and draft.intro.startswith("Sade")
-    assert len(main_calls) == 2 and len(lite_calls) == 1
+    assert len(main_calls) == 2 and len(lite_calls) == 4
 
 
 @pytest.mark.parametrize("name", ["gemini-lite", "groq"])
@@ -196,7 +196,7 @@ class Scripted:
         self.texts, self.prompts = list(texts), []
 
     def write_intro(self, product, prompt):
-        if prompt.startswith("Write the meta description"):
+        if prompt.startswith(("Write the meta description", "Write the short")):
             return "x"
         self.prompts.append(prompt)
         return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]

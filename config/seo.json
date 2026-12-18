@@ -23,6 +23,7 @@
     "max_chars": 155,
     "max_similarity_to_short": 0.8,
     "keyphrase_start_within": 70,
+    "pendant_rule": "The product data says only the pendant has a pearl shape: mention the pendant shape in the text, written like '{shape} inci uçlu', and never apply that shape to the other pearls.",
     "banned": ["teninizde", "serin", "hafif his", "hissettir"],
     "rules": [
       "One plain paragraph in Turkish, between 130 and 150 characters including spaces.",

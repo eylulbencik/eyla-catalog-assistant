@@ -168,6 +168,8 @@ class ScriptedWriter:
         self.intro_prompts: list[str] = []
 
     def write_intro(self, product, prompt):
+        if not prompt.startswith("Write the intro"):  # the short description sentence is checked elsewhere
+            return "Sade bir cümle."
         self.intro_prompts.append(prompt)
         return self.intros.pop(0) if len(self.intros) > 1 else self.intros[0]
 
@@ -345,7 +347,7 @@ def test_false_craft_is_caught(generator, text):
 
 
 def test_honest_craft_wording_is_not_caught(generator):
-    assert generator.find_banned("Titiz bir el işçiliğiyle tasarladık ve elde dizdik.") == []
+    assert generator.find_banned("Titiz bir el işçiliğiyle elde dizdik.") == []
 
 
 def test_craft_phrases_and_examples_do_not_contradict_facts(generator):
@@ -500,6 +502,8 @@ class SequenceWriter:
         self.texts, self.prompts = list(texts), []
 
     def write_intro(self, product, prompt):
+        if not prompt.startswith("Write the intro"):  # the short description sentence is checked elsewhere
+            return "Sade bir cümle."
         self.prompts.append(prompt)
         return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]
 
@@ -677,17 +681,27 @@ def test_designing_the_stones_or_pearls_is_false_craft(generator, text):
     "text",
     [
         "Bu tasarım, taşların doğal dokusunu öne çıkarır.",
+        "Tasarımcı bir parça.",
+    ],
+)
+def test_the_noun_tasarim_is_still_allowed(generator, text):
+    assert generator.find_banned(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "Bu bileklik elde özenle tasarlandı.",
-        "Bileklik, gerçek tatlı su incisi taneleriyle elde özenle tasarlandı.",
-        "Taşlarının parlaklığıyla tasarlandı.",
         "Taşlarının parlaklığı tasarlanmış bir bütün.",
         "Biz tasarlarız ve taşları tek tek elde dizeriz.",
         "Kolyeyi ve bilekliği tasarladık.",
-        "Taşları elde dizip bu bileği tasarladık.",
+        "Kolye modelini zarafetle TASARLAR.",
+        "Her gün şıklık tasarlıyor.",
     ],
 )
-def test_designing_the_piece_is_still_allowed(generator, text):
-    assert generator.find_banned(text) == []
+def test_any_form_of_tasarla_is_false_craft_whatever_the_subject(generator, text):
+    hits = generator.find_banned(text)
+    assert ("false_craft", "tasarl") in hits
 
 
 def test_design_of_stones_is_regenerated_and_told_to_the_model():
@@ -697,5 +711,5 @@ def test_design_of_stones_is_regenerated_and_told_to_the_model():
     assert draft.banned_hits == []
 
 
-def test_prompt_tells_the_model_design_is_for_the_piece_only(generator):
-    assert "never to the stones or pearls" in generator.build_prompt(PEARL)
+def test_prompt_forbids_every_form_of_tasarla(generator):
+    assert "Never use any form of 'tasarla'" in generator.build_prompt(PEARL)

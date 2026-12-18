@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eyla.edits import normalize
 from eyla.models import Product
-from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc
+from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc, is_emoji
 from eyla.tags import TagBuilder
 from eyla.short_description import ShortDescriptionBuilder, UnsupportedProduct, lower_tr
 from eyla.text import fold, size_range
@@ -36,6 +36,11 @@ MAX_REGENERATIONS = 3
 _SOFTENED = {"k": "ğg", "p": "b", "t": "d", "ç": "c"}
 
 
+SHORT_LLM = "llm"  # the sentence was written by the provider that wrote the intro
+SHORT_FALLBACK = "template-fallback"  # every try failed validation: the template sentence is used
+SHORT_TEMPLATE = "template"  # old drafts: always from the template
+
+
 class DescriptionDraft(BaseModel):
     """A generated description, ready for review before anything is written to the store."""
 
@@ -45,7 +50,8 @@ class DescriptionDraft(BaseModel):
     specs: list[str]
     full_text: str
     short_description: str
-    short_template_id: str = ""  # which short_description.json template produced short_description
+    short_template_id: str = ""  # which short_description.json template is (or would be) the sentence
+    short_source: str = SHORT_TEMPLATE  # SHORT_LLM, SHORT_FALLBACK or SHORT_TEMPLATE (drafts saved before the LLM wrote it)
     banned_hits: list[tuple[str, str]]
     seo: dict[str, str] = {}  # Yoast field name -> value to write; only fields that are empty on the product
     seo_already_set: list[str] = []
@@ -114,7 +120,32 @@ class SuggestionGenerator:
         for field in self._template["spec_labels"]:
             if values := getattr(product, field):
                 lines.append(f"- {field}: {', '.join(values)}")
+        if self.material_class(product) != "stone":
+            shapes, pendant = self._short.split_shapes(product)
+            if shapes:
+                lines.append(f"- pearl shape (from the name): {', '.join(shapes)}")
+            lines.extend(
+                f"- Only the pendant is a {shape} pearl; the other pearls are not {shape}." for shape in pendant
+            )
         return lines
+
+    def pendant_shapes(self, product: Product) -> list[str]:
+        """Shapes that apply only to the pendant (never for stone-only products)."""
+        return [] if self.material_class(product) == "stone" else self._short.split_shapes(product)[1]
+
+    @staticmethod
+    def pendant_wording(shape: str) -> str:
+        return f"{shape} inci uçlu"
+
+    def _pendant_problems(self, product: Product, text: str) -> list[str]:
+        """One problem per pendant shape the text does not mention ("barok" together with a "uç..." word)."""
+        folded = fold(text)
+        has_tip = re.search(r"(?<!\w)u[çc]\w*", folded) is not None
+        return [
+            f'the pendant shape is missing: write "{self.pendant_wording(shape)}"'
+            for shape in self.pendant_shapes(product)
+            if not (has_tip and re.search(rf"(?<!\w){re.escape(fold(shape))}", folded))
+        ]
 
     def material_class(self, product: Product) -> str:
         """"pearl", "stone" or "mixed"."""
@@ -361,7 +392,9 @@ class SuggestionGenerator:
 
     def build_tags(self, product: Product) -> list[str]:
         """Tags built by code; [] when the product already has tags. The type comes from seo.json's category map."""
-        return self._tags.build(product, self._seo.product_type(product, self._short.type_priority))
+        return self._tags.build(
+            product, self._seo.product_type(product, self._short.type_priority), self._short.shapes(product)
+        )
 
     def seo_title(self, product: Product) -> str:
         return self._seo.title(product.name)
@@ -374,6 +407,7 @@ class SuggestionGenerator:
             + self._banned_phrases_in(text)
             + [phrase for phrase in self._seo.banned if self._has_banned_match(folded, fold(phrase))]
             + [f"forbidden wording: {phrase}" for phrase in wording]
+            + self._pendant_problems(product, text)
         )
 
     def build_metadesc_prompt(
@@ -385,6 +419,7 @@ class SuggestionGenerator:
             "",
             "Rules:",
             *(f"- {rule}" for rule in self._seo.rules),
+            *(f"- {self._seo.pendant_rule.format(shape=shape)}" for shape in self.pendant_shapes(product)),
             f"- {self._structure_rule()}",
             f"- Focus keyphrase: {keyphrase}",
             *self._wording_lines(product),
@@ -457,6 +492,105 @@ class SuggestionGenerator:
         except UnsupportedProduct:
             return ""
 
+    # --- short description sentence: written by the LLM, checked by code -----------------------------
+
+    def _short_examples(self, material_class: str) -> list[str]:
+        examples = self._for_class(self._short.settings.get("examples", []), material_class)
+        return self._example_block(
+            "Examples of the desired style (do not copy, write a new sentence for this product):",
+            [e["text"] if isinstance(e, dict) else e for e in examples],
+        )
+
+    def build_short_prompt(self, product: Product, avoid: list[str] | None = None) -> str:
+        """The instruction for the one-sentence short description, with the same facts as the intro."""
+        cfg = self._short.settings
+        pendant = self.pendant_shapes(product)
+        facts = [
+            "Facts for the sentence:",
+            f"- product type: {self._short.product_type(product)}",
+            f"- materials: {self._short.material_phrase(product)}",
+            *(f"- series name: {series}" for series in [self.series_name(product)] if series),
+            *(f"- pendant wording: {self.pendant_wording(shape)}" for shape in pendant),
+        ]
+        rules = [
+            rule.format(
+                max_chars=cfg["max_chars"], symbol=cfg["symbol"], max_praise=cfg["max_praise_adjectives"]
+            )
+            for rule in cfg["prompt_rules"]
+        ]
+        rules += [cfg["pendant_rule"].format(shape=shape) for shape in pendant]
+        return "\n".join([
+            "Write the short description sentence in Turkish for a handmade jewelry piece.",
+            "",
+            "Rules:",
+            *(f"- {rule}" for rule in rules),
+            f"- {self._structure_rule()}",
+            *self._wording_lines(product),
+            *self._fact_lines(),
+            *self._banned_lines(avoid),
+            *self._short_examples(self.material_class(product)),
+            "",
+            self._template["color_reminder"],
+            "",
+            *facts,
+            "",
+            *self._product_lines(product),
+        ])
+
+    @staticmethod
+    def _strip_closing(text: str) -> str:
+        """The text without its trailing emoji and spaces."""
+        text = text.rstrip()
+        while text and (is_emoji(text[-1]) or text[-1].isspace() or text[-1] == "\u200d"):
+            text = text[:-1]
+        return text
+
+    def short_problems(self, product: Product, text: str) -> list[str]:
+        """Everything wrong with a written short sentence (the text as the model wrote it); [] = valid."""
+        cfg = self._short.settings
+        text = clean_metadesc(text)
+        body = self._strip_closing(text)
+        folded, problems = fold(body), []
+        if not text or not is_emoji(text[-1]):
+            problems.append("it must end with an emoji")
+        if re.search(r"[.!?…]\s*\S", body) or "\n" in body:
+            problems.append("it must be exactly one sentence")
+        if len(self.ensure_ending(body, cfg["symbol"])) > cfg["max_chars"]:
+            problems.append(f"it is longer than {cfg['max_chars']} characters")
+        if re.match(r"\s*bu(?!\w)", lower_tr(body)):
+            problems.append("it must not start with 'Bu'")
+        main = self._short.materials(product)[0]
+        needle = "inci" if fold(main) == fold(cfg["pearl_term"]) else fold(main)
+        if needle not in folded:
+            problems.append(f"it must name the material ({lower_tr(main)})")
+        kind = self._short.product_type(product)
+        if not re.search(rf"(?<!\w)(?:{self._stem_pattern(fold(kind))})", folded):
+            problems.append(f"it must name the product type ({kind})")
+        problems += self._pendant_problems(product, body)
+        words = re.findall(r"\w+", lower_tr(body))
+        if not words or not re.search(r"(?:[aeıioöuü]r|maz|mez)(?:lar|ler)?$", words[-1]) or "yor" in words[-1]:
+            problems.append("the last word must be a verb in the simple present tense (geniş zaman), never -yor")
+        problems += [f"banned phrase: {phrase}" for phrase in self._banned_phrases_in(body)]
+        problems += [f"forbidden wording: {phrase}" for _, phrase in self.find_wording_violations(product, body)]
+        spaced = f" {' '.join(words)} "
+        praise = sum(spaced.count(f" {adjective} ") for adjective in cfg["praise_adjectives"])
+        if praise > cfg["max_praise_adjectives"]:
+            problems.append(f"use at most {cfg['max_praise_adjectives']} praise adjectives, found {praise}")
+        return problems
+
+    def _write_short(self, product: Product, template_sentence: str) -> tuple[str, str]:
+        """(sentence without the closing emoji, source): the first valid sentence of at most `max_tries`
+        tries from the intro's provider, else the template sentence."""
+        avoid: list[str] = []
+        for _ in range(self._short.settings["max_tries"]):
+            text = clean_metadesc(
+                self._intro_writer.write_intro(product, self.build_short_prompt(product, avoid))
+            )
+            avoid = self.short_problems(product, text)
+            if not avoid:
+                return self._strip_closing(text), SHORT_LLM
+        return template_sentence, SHORT_FALLBACK
+
     def generate_seo(self, product: Product) -> DescriptionDraft:
         """Only the Yoast fields that are empty on the product; the draft carries no texts."""
         seo, already, warnings, prompt = self._seo_fields(product, self._short_sentence(product))
@@ -467,13 +601,14 @@ class SuggestionGenerator:
 
     def generate(self, product: Product, *, with_seo: bool = True) -> DescriptionDraft:
         """Raises UnsupportedProduct (before any LLM call) when the short description cannot be built."""
-        sentence, short_template_id = self._short.build_with_id(product)
+        template_sentence, short_template_id = self._short.build_with_id(product)  # also the fallback
         intro = self.ensure_ending(
             self._write_checked(
                 lambda avoid: self._intro_writer.write_intro(product, self.build_prompt(product, avoid)),
                 self._intro_problems(product),
             )
         )
+        sentence, short_source = self._write_short(product, template_sentence)
         specs = self.build_specs(product)
         fixed = self._template["fixed_text"]
         blocks = {
@@ -506,6 +641,7 @@ class SuggestionGenerator:
             full_text=full_text,
             short_description=short_description,
             short_template_id=short_template_id,
+            short_source=short_source,
             banned_hits=[
                 *self.find_banned(f"{full_text}\n\n{short_description}"),
                 *self.find_wording_violations(product, intro),

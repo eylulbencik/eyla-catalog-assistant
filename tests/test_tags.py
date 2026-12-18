@@ -48,7 +48,7 @@ def test_stone_only_product_gets_no_inci():
 def test_mixed_product_follows_the_fixed_order():
     tags = tags_for(
         categories=["İnci Set"], stone_types=["Hematit", "Tatlı Su İncisi"],
-        pearl_shape=["Barok", "Oval"], metal=["Altın Kaplama", "Paslanmaz Çelik"],
+        name="Barok Oval İnci Set", metal=["Altın Kaplama", "Paslanmaz Çelik"],
     )
     assert tags == [
         "hematit", "tatlı su incisi", "inci", "set", "barok", "oval", "altın kaplama", "paslanmaz çelik",
@@ -56,14 +56,14 @@ def test_mixed_product_follows_the_fixed_order():
 
 
 def test_duplicates_are_removed_whatever_the_case():
-    assert tags_for(stone_types=["Hematit", "HEMATİT"], pearl_shape=["Barok", "barok"]) == [
+    assert tags_for(stone_types=["Hematit", "HEMATİT"], name="Barok BAROK Bileklik") == [
         "hematit", "bileklik", "barok",
     ]
 
 
 def test_at_most_eight_tags_keeping_the_first_ones():
     stones = [f"Taş{i}" for i in range(6)]
-    tags = tags_for(stone_types=stones, pearl_shape=["Barok", "Oval"], metal=["Altın Kaplama"])
+    tags = tags_for(stone_types=stones, name="Barok Oval Bileklik", metal=["Altın Kaplama"])
     assert len(tags) == 8 and tags[:6] == [s.lower() for s in stones] and tags[6] == "bileklik"
 
 
@@ -245,3 +245,29 @@ def test_update_content_sends_tag_ids_only_when_given():
     client.update_content(9, "d", "s", [], [3, 4])
     client.update_content(9, "d", "s", [])
     assert bodies[0]["tags"] == [{"id": 3}, {"id": 4}] and "tags" not in bodies[1]
+
+
+@pytest.mark.parametrize("name", ["Barok Uçlu Tatlı Su İncisi Kolye", "barok uç Tatlı Su İncisi Kolye"])
+def test_pendant_shape_is_stated_in_the_prompt_and_still_tagged(name):
+    suggestion = SuggestionGenerator(
+        CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", FakeIntroWriter(),
+        CONFIG_DIR / "examples.json",
+    )
+    product = product_1(name=name)
+    prompt = suggestion.build_prompt(product)
+    assert "Only the pendant is a barok pearl; the other pearls are not barok." in prompt
+    assert "pearl shape (from the name)" not in prompt
+    assert "barok" in suggestion.build_tags(product)
+
+
+def test_pearl_shape_comes_only_from_the_name_and_reaches_the_prompt():
+    suggestion = SuggestionGenerator(
+        CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", FakeIntroWriter(),
+        CONFIG_DIR / "examples.json",
+    )
+    pearl = product_1(name="BAROK İnci Bileklik")
+    assert "- pearl shape (from the name): barok" in suggestion.build_prompt(pearl)
+    assert "pearl shape (from the name)" not in suggestion.build_prompt(product_1(name="İnci Bileklik"))
+    stone = product_1(name="Barok Ametist Bileklik", stone_types=["Ametist"])
+    assert "pearl shape (from the name)" not in suggestion.build_prompt(stone)
+    assert "barok" not in suggestion.build_tags(stone.model_copy(update={"name": "Ametist Bileklik"}))

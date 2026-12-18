@@ -6,7 +6,10 @@ import pytest
 import eyla
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
 from eyla.models import Product
-from eyla.short_description import ShortDescriptionBuilder, UnsupportedProduct, capitalize_tr, lower_tr
+from eyla.short_description import (
+    ShortDescriptionBuilder, UnsupportedProduct, capitalize_tr, lower_tr, pearl_shapes_from_name,
+    split_pearl_shapes,
+)
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 PEARL = "Tatlı Su İncisi"
@@ -118,17 +121,47 @@ def test_material_terms_match_case_insensitively(builder):
 
 # --- pearl shape -----------------------------------------------------------------------------------
 
-def test_shape_attribute_is_used_and_lowercased(builder):
-    assert builder.build(make_product(0, pearl_shape=["Barok"])) == (
+def test_shape_comes_from_the_name_and_is_lowercased(builder):
+    assert builder.build(make_product(0, name="Barok İnci Bileklik")) == (
         "Gerçek barok tatlı su incilerinden oluşan bileklik, sade ve zarif bir görünüm sunar."
     )
-    assert "Gerçek oval tatlı su incileriyle" in builder.build(make_product(1, pearl_shape=["Oval"]))
-    assert "Her tanesi gerçek amorf tatlı su incisi olan" in builder.build(make_product(4, pearl_shape=["Amorf"]))
+    assert "Gerçek oval tatlı su incileriyle" in builder.build(make_product(1, name="Oval İnci Bileklik"))
+    assert "Her tanesi gerçek amorf tatlı su incisi olan" in builder.build(make_product(4, name="AMORF İnci Bileklik"))
 
 
-def test_shape_attribute_wins_over_the_name(builder):
-    p = make_product(0, name="Oval İnci Bileklik", pearl_shape=["Barok"])
-    assert "gerçek barok tatlı su" in lower_tr(builder.build(p)) and "oval" not in builder.build(p)
+def test_two_shapes_in_the_name_are_both_used(builder):
+    p = make_product(0, name="Oval Barok İnci Bileklik")
+    assert "gerçek oval ve barok tatlı su" in lower_tr(builder.build(p))
+
+
+WORDS, PENDANT = ["barok", "amorf", "oval", "yuvarlak"], ["uç", "uçlu"]
+
+
+@pytest.mark.parametrize("name", ["Barok Uçlu Tatlı Su İncisi Kolye", "barok uç Kolye", "BAROK UÇLU Kolye"])
+def test_a_shape_before_uc_or_uclu_belongs_to_the_pendant(name):
+    assert split_pearl_shapes(name, WORDS, PENDANT) == ([], ["barok"])
+    assert pearl_shapes_from_name(name, WORDS) == ["barok"]  # still a tag
+
+
+def test_pendant_and_pearl_shapes_are_split():
+    assert split_pearl_shapes("Oval İnci Barok Uçlu Kolye", WORDS, PENDANT) == (["oval"], ["barok"])
+    assert split_pearl_shapes("Barok İnci Barok Uç Kolye", WORDS, PENDANT) == (["barok"], ["barok"])
+    assert split_pearl_shapes("Barok Uçurum Kolye", WORDS, PENDANT) == (["barok"], [])  # whole word only
+
+
+def test_pendant_shape_is_not_in_the_short_sentence(builder):
+    sentence = builder.build(make_product(0, name="Barok Uçlu Tatlı Su İncisi Kolye", categories=["Kolye"]))
+    assert "barok" not in lower_tr(sentence) and "  " not in sentence
+
+
+def test_pearl_shapes_from_name():
+    words = ["barok", "amorf", "oval", "yuvarlak"]
+    assert pearl_shapes_from_name("Barok İnci Bileklik", words) == ["barok"]
+    assert pearl_shapes_from_name("Oval ve Barok İnci Kolye", words) == ["oval", "barok"]
+    assert pearl_shapes_from_name("Tatlı Su İnci Bileklik", words) == []
+    assert pearl_shapes_from_name("BAROK İNCİ SET", words) == ["barok"]
+    assert pearl_shapes_from_name("Barok Barok Bileklik", words) == ["barok"]
+    assert pearl_shapes_from_name("Barokumsu İnci", words) == []  # whole words only
 
 
 @pytest.mark.parametrize("word", ["Barok", "Amorf", "Oval", "Yuvarlak"])
@@ -143,8 +176,8 @@ def test_no_shape_anywhere_leaves_no_double_space(builder):
 
 
 def test_shape_is_ignored_for_stone_only_products(builder):
-    assert builder.build(make_product(0, ["Ametist"], pearl_shape=["Barok"])) == builder.build(
-        make_product(0, ["Ametist"])
+    assert builder.build(make_product(0, ["Ametist"], name="Barok Ametist Bileklik")) == builder.build(
+        make_product(0, ["Ametist"], name="Ametist Bileklik")
     )
 
 
@@ -215,9 +248,9 @@ def test_no_rendered_template_contains_a_banned_phrase(builder, generator):
     checked = 0
     for stones in all_material_sets():
         for category in ("Bileklik", "Kolye", "Takı Seti"):
-            for shape in ([], ["Barok"], ["Yuvarlak"]):
+            for name in ("Ürün", "Barok Ürün", "Yuvarlak Ürün"):
                 for pid in range(30):  # covers every template x adjective pair
-                    sentence = builder.build(make_product(pid, stones, category, pearl_shape=shape))
+                    sentence = builder.build(make_product(pid, stones, category, name=name))
                     assert generator.find_banned(sentence) == [], sentence
                     checked += 1
     assert checked > 5000
@@ -247,7 +280,7 @@ def test_turkish_casing_helpers():
 
 # --- attributes and required fields ------------------------------------------------------------------------
 
-def test_product_reads_pearl_shape_and_stone_size_attributes():
+def test_product_reads_stone_size_and_ignores_the_old_pearl_shape_attribute():
     data = {
         "id": 1, "name": "x", "status": "draft",
         "attributes": [
@@ -256,7 +289,7 @@ def test_product_reads_pearl_shape_and_stone_size_attributes():
         ],
     }
     p = Product.from_api(data)
-    assert p.pearl_shape == ["Barok"] and p.stone_size == ["8 mm"]
+    assert p.stone_size == ["8 mm"] and not hasattr(p, "pearl_shape")
 
 
 FULL = dict(metal=["Çelik"], clasp_types=["Kanca"], extension_chain=["Var"], bracelet_sizes=["17 cm"])

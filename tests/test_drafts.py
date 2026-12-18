@@ -20,6 +20,8 @@ class CountingWriter:
         self.calls = 0
 
     def write_intro(self, product, prompt):
+        if prompt.startswith("Write the short"):  # not a generation of its own
+            return "Sade bir cümle."
         self.calls += 1
         return f"Sade tasarım {self.calls}."
 

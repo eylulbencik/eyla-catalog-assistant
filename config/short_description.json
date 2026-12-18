@@ -2,6 +2,27 @@
   "symbol": "🐚",
   "pearl_term": "Tatlı Su İncisi",
   "shape_words": ["barok", "amorf", "oval", "yuvarlak"],
+  "pendant_words": ["uç", "uçlu"],
+  "max_chars": 120,
+  "max_tries": 3,
+  "max_praise_adjectives": 2,
+  "praise_adjectives": [
+    "zarif", "şık", "sade", "modern", "muhteşem", "eşsiz", "harika", "mükemmel", "kusursuz", "şahane",
+    "görkemli", "büyüleyici", "etkileyici", "çarpıcı", "göz alıcı", "benzersiz", "lüks", "ihtişamlı",
+    "nefis", "enfes", "güzel", "asil", "özel"
+  ],
+  "prompt_rules": [
+    "Exactly one Turkish sentence, at most {max_chars} characters in total, including the closing emoji.",
+    "End with the closing emoji {symbol}, preceded by one space.",
+    "Do not start with the word 'Bu'.",
+    "Name the main material and the product type (as given in the facts).",
+    "The last word before the emoji must be a verb in the simple present tense (geniş zaman), for example 'sunar', 'katar', 'tamamlar'; never a verb ending in -yor.",
+    "Use at most {max_praise} praise adjectives (such as zarif, şık, sade, modern).",
+    "The subject is the product (kolye, bileklik, set) or the wearer. Pearls and stones may only describe the look, never perform an action.",
+    "Say how it looks or where it fits (günlük, özel gün, kombin); say nothing about making, designing or crafting.",
+    "Answer with the sentence only."
+  ],
+  "pendant_rule": "Name the pendant shape in the sentence, written like '{shape} inci uçlu'.",
   "materials": {
     "Tatlı Su İncisi": {
       "base": "gerçek {shape}tatlı su incileri",

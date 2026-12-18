@@ -212,7 +212,7 @@ def test_meta_data_is_written_with_the_texts_in_one_call():
         "seo_title": "Product 5 | Eyla", "tags": "tatlı su incisi, inci",
         "fields": {
             "description": {"provider": "fake", "model": "test-model"},
-            "short_description": {"provider": "template", "model": template_id},
+            "short_description": {"provider": "template-fallback", "model": template_id},
             "seo_title": {"provider": "code", "model": ""},
             "tags": {"provider": "code", "model": ""},
         },

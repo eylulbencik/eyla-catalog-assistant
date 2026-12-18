@@ -22,8 +22,8 @@ class TagBuilder:
         with config_path.open(encoding="utf-8") as f:
             self._cfg: dict[str, Any] = json.load(f)
 
-    def build(self, product: Product, product_type: str | None) -> list[str]:
-        """Material tags (+ the pearl tag), product type, pearl shapes, metals: lowercase Turkish, no duplicates.
+    def build(self, product: Product, product_type: str | None, pearl_shapes: list[str]) -> list[str]:
+        """Material tags (+ the pearl tag), product type, pearl shapes (from the name), metals: lowercase Turkish, no duplicates.
 
         Empty when the product already has tags: existing tags are never modified.
         """
@@ -35,7 +35,7 @@ class TagBuilder:
             *materials,
             *([self._cfg["pearl_tag"]] if has_pearl else []),
             *([product_type] if product_type else []),
-            *(lower_tr(shape) for shape in product.pearl_shape),
+            *(lower_tr(shape) for shape in pearl_shapes),
             *(lower_tr(metal) for metal in product.metal),
         ]
         tags: dict[str, None] = {}
