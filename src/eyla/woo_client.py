@@ -1,3 +1,4 @@
+import html
 import os
 from typing import Self
 
@@ -5,6 +6,7 @@ import httpx
 from dotenv import load_dotenv
 
 from eyla.models import Product
+from eyla.text import fold
 
 _REQUIRED_ENV = ("WC_BASE_URL", "WP_USERNAME", "WP_APP_PASSWORD")
 TIMEOUT = 30.0  # seconds per request
@@ -14,8 +16,19 @@ class WooError(Exception):
     """A clear, readable error raised while talking to WooCommerce."""
 
 
+def _existing_term_id(response: httpx.Response) -> int | None:
+    """The id of the tag WooCommerce reports as already existing (400 term_exists), if any."""
+    try:
+        body = response.json()
+        if response.status_code == 400 and body.get("code") == "term_exists":
+            return int(body["data"]["resource_id"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
 class WooClient:
-    """Client for the WooCommerce REST API. Reads via GET; the writes are update_content and update_meta."""
+    """Client for the WooCommerce REST API. Reads via GET; the writes are update_content, update_meta and create_tag."""
 
     def __init__(self, base_url: str, username: str, app_password: str, timeout: float = TIMEOUT) -> None:
         self._base_url = base_url.rstrip("/")
@@ -60,12 +73,45 @@ class WooClient:
         return Product.from_api(self._get(f"/wp-json/wc/v3/products/{product_id}").json())
 
     def update_content(
-        self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
+        self,
+        product_id: int,
+        description: str,
+        short_description: str,
+        meta_data: list[dict[str, str]],
+        tag_ids: list[int] | None = None,
     ) -> None:
-        """PUT /products/<id> with ONLY description, short_description and meta_data ({"key", "value"} items)."""
-        self._put(product_id, {
+        """PUT /products/<id> with ONLY description, short_description, meta_data ({"key", "value"} items)
+        and, when given, tags."""
+        body: dict[str, object] = {
             "description": description, "short_description": short_description, "meta_data": meta_data,
-        })
+        }
+        if tag_ids is not None:
+            body["tags"] = [{"id": tag_id} for tag_id in tag_ids]
+        self._put(product_id, body)
+
+    def find_tag(self, name: str) -> int | None:
+        """The id of the tag whose name equals `name` (case-insensitive, exact), or None. Read-only."""
+        wanted = fold(name)
+        for tag in self._get("/wp-json/wc/v3/products/tags", search=name, per_page=100).json():
+            if fold(html.unescape(tag["name"])) == wanted:
+                return int(tag["id"])
+        return None
+
+    def create_tag(self, name: str) -> int:
+        """POST /products/tags. If the tag appeared in the meantime, WooCommerce answers with its id."""
+        try:
+            response = self._http.post("/wp-json/wc/v3/products/tags", json={"name": name})
+            response.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            existing = _existing_term_id(e.response)
+            if existing is not None:
+                return existing
+            raise WooError(f"HTTP {e.response.status_code} while creating a tag") from None
+        except httpx.TimeoutException as e:
+            raise WooError(f"{self._timed_out(e)} while creating a tag") from None
+        except httpx.RequestError as e:
+            raise WooError(f"Connection error: {type(e).__name__}") from None
+        return int(response.json()["id"])
 
     def update_meta(self, product_id: int, meta_data: list[dict[str, str]]) -> None:
         """PUT /products/<id> with ONLY meta_data: the texts are not part of the request."""

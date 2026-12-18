@@ -10,7 +10,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from eyla.apply import Outcome, apply_description, print_seo
+from eyla.apply import Outcome, apply_description, print_seo, print_tags
 from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
 from eyla.drafts import DraftStore
@@ -160,6 +160,7 @@ def _draft(args: list[str]) -> None:
     console.print(Panel(Text(draft.full_text), title=f"Draft: #{product.id} {product.name}"))
     console.print(Panel(Text(draft.short_description), title="Short description"))
     print_seo(console, draft)
+    print_tags(console, draft)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 

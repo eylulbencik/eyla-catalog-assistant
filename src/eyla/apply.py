@@ -19,6 +19,7 @@ from eyla.generator import DescriptionDraft, SuggestionGenerator
 from eyla.models import Product
 from eyla.seo import CODE_FIELDS, CODE_PROVIDER, YOAST_KEYS
 from eyla.short_description import UnsupportedProduct
+from eyla.tags import TAGS_FIELD, TAGS_PROVIDER, resolve_tag_ids, same_tags
 
 CONFIRM_PROMPT = "Write to the store? [y/N] "
 TEMPLATE_PROVIDER = "template"  # short descriptions come from code templates, not an LLM
@@ -37,8 +38,15 @@ class Outcome(Enum):
 
 class _Client(Protocol):
     def get_product(self, product_id: int) -> Product: ...
+    def find_tag(self, name: str) -> int | None: ...
+    def create_tag(self, name: str) -> int: ...
     def update_content(
-        self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
+        self,
+        product_id: int,
+        description: str,
+        short_description: str,
+        meta_data: list[dict[str, str]],
+        tag_ids: list[int] | None = None,
     ) -> None: ...
 
 
@@ -80,6 +88,23 @@ def print_seo(console: Console, draft: DescriptionDraft) -> None:
         console.print(Text(f"Warning: {warning}", style="yellow"))
 
 
+def print_tags(console: Console, draft: DescriptionDraft) -> None:
+    """The "Tags" section of a preview: the names to write, or why there are none."""
+    if draft.tags_already_set:
+        value = "skipped: already has tags"
+    else:
+        value = ", ".join(draft.tags) or "(none)"
+    console.print(Text(f"Tags: {value}"))
+
+
+def tags_to_write(draft: DescriptionDraft, current: Product, console: Console) -> list[str]:
+    """The draft's tags, unless the product got tags in the store while we were working."""
+    if draft.tags and current.tags:
+        console.print("tags: skipped: already has tags", highlight=False)
+        return []
+    return draft.tags
+
+
 def seo_to_write(draft: DescriptionDraft, current: Product, console: Console) -> dict[str, str]:
     """The draft's Yoast values minus any field that was filled in the store while we were working."""
     taken = [name for name in draft.seo if current.yoast.get(name, "").strip()]
@@ -98,6 +123,7 @@ def build_meta_data(
     model: str | None,
     now: datetime,
     previous: str | None = None,
+    tags: list[str] = [],
 ) -> list[dict[str, str]]:
     """The meta_data of the write: the Yoast keys, then the `_eyla_generated` marker.
 
@@ -117,6 +143,11 @@ def build_meta_data(
             fields[name] = {"provider": CODE_PROVIDER, "model": ""} if name in CODE_FIELDS else llm
         elif name in old and name in old.get("fields", {}):
             values[name], fields[name] = old[name], old["fields"][name]
+    if tags:
+        values[TAGS_FIELD] = ", ".join(tags)
+        fields[TAGS_FIELD] = {"provider": TAGS_PROVIDER, "model": ""}
+    elif TAGS_FIELD in old and TAGS_FIELD in old.get("fields", {}):
+        values[TAGS_FIELD], fields[TAGS_FIELD] = old[TAGS_FIELD], old["fields"][TAGS_FIELD]
     marker = {**values, "fields": fields, "generated_at": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
     return [
         *({"key": YOAST_KEYS[name], "value": value} for name, value in seo.items()),
@@ -128,12 +159,15 @@ def mismatched_fields(sent: dict[str, str], fetched: Product) -> dict[str, str]:
     """{field: stored value} for every sent field the store does not hold as sent."""
     stored = {
         "description": fetched.description, "short_description": fetched.short_description, **fetched.yoast,
+        TAGS_FIELD: ", ".join(fetched.tags),
     }
-    return {
-        name: stored.get(name, "")
-        for name, value in sent.items()
-        if normalize_html(stored.get(name, "")) != normalize_html(value)
-    }
+
+    def differs(name: str, value: str) -> bool:
+        if name == TAGS_FIELD:  # sent as "a, b": the store may return them in another order
+            return not same_tags(value.split(", "), fetched.tags)
+        return normalize_html(stored.get(name, "")) != normalize_html(value)
+
+    return {name: stored.get(name, "") for name, value in sent.items() if differs(name, value)}
 
 
 def saved_draft(
@@ -216,6 +250,7 @@ def apply_description(
         console.print(table)
 
     print_seo(console, draft)
+    print_tags(console, draft)
     if not saved:
         report(console)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
@@ -240,14 +275,16 @@ def apply_description(
         return Outcome.BACKUP_FAILED
 
     seo = seo_to_write(draft, current, console)
+    tags = tags_to_write(draft, current, console)
+    tag_ids = resolve_tag_ids(client, tags) if tags else None  # the only place tags are created
     meta_data = build_meta_data(
         draft, new["description"], new["short_description"], seo,
         provider=provider, model=model,
-        now=now(), previous=current.eyla_generated,
+        now=now(), previous=current.eyla_generated, tags=tags,
     )
-    client.update_content(product.id, new["description"], new["short_description"], meta_data)
+    client.update_content(product.id, new["description"], new["short_description"], meta_data, tag_ids)
 
-    sent = {**new, **seo}
+    sent = {**new, **seo, **({TAGS_FIELD: ", ".join(tags)} if tags else {})}
     mismatched = mismatched_fields(sent, client.get_product(product.id))
     if mismatched:
         console.print("[red]Written, but the stored text does not match what was sent. Check the store.[/red]")

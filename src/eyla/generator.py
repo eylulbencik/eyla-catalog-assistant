@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from eyla.edits import normalize
 from eyla.models import Product
 from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc
+from eyla.tags import TagBuilder
 from eyla.short_description import ShortDescriptionBuilder, UnsupportedProduct, lower_tr
 from eyla.text import fold, size_range
 
@@ -49,6 +50,8 @@ class DescriptionDraft(BaseModel):
     seo: dict[str, str] = {}  # Yoast field name -> value to write; only fields that are empty on the product
     seo_already_set: list[str] = []
     seo_warnings: list[str] = []
+    tags: list[str] = []  # tag names to write; empty when the product already has tags
+    tags_already_set: bool = False
     metadesc_prompt: str = ""  # the last meta description prompt sent to the model; "" when none was
 
 
@@ -69,6 +72,7 @@ class SuggestionGenerator:
         short_path: Path | None = None,
         meanings_path: Path | None = None,
         seo_path: Path | None = None,
+        tags_path: Path | None = None,
     ) -> None:
         self._template: dict[str, Any] = _load_json(template_path)
         self._examples: dict[str, list[Any]] = _load_json(examples_path) if examples_path else {}
@@ -82,6 +86,7 @@ class SuggestionGenerator:
         self._short = ShortDescriptionBuilder(short_path or template_path.parent / "short_description.json")
         self._meanings: dict[str, Any] = _load_json(meanings_path or template_path.parent / "stone_meanings.json")
         self._seo = SeoBuilder(seo_path or template_path.parent / "seo.json")
+        self._tags = TagBuilder(tags_path or template_path.parent / "tags.json")
 
     @property
     def model(self) -> str | None:
@@ -354,6 +359,10 @@ class SuggestionGenerator:
             return None
         return lower_tr(f"{self._short.materials(product)[0]} {kind}")
 
+    def build_tags(self, product: Product) -> list[str]:
+        """Tags built by code; [] when the product already has tags. The type comes from seo.json's category map."""
+        return self._tags.build(product, self._seo.product_type(product, self._short.type_priority))
+
     def seo_title(self, product: Product) -> str:
         return self._seo.title(product.name)
 
@@ -490,6 +499,8 @@ class SuggestionGenerator:
             seo_already_set=seo_already_set,
             seo_warnings=seo_warnings,
             metadesc_prompt=metadesc_prompt,
+            tags=self.build_tags(product),
+            tags_already_set=bool(product.tags),
             intro=intro,
             specs=specs,
             full_text=full_text,

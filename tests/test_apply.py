@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
+from fake_tags import FakeTagCatalogue
 from eyla.apply import Outcome, apply_description, normalize_html, to_html
 from eyla.backup import BackupStore
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
@@ -29,13 +30,21 @@ class FakeClient:
         self.stored = stored
         self.stored_short = "old short"
         self.yoast: dict[str, str] = {}
+        self.catalogue = FakeTagCatalogue()
+        self.stored_tags: list[str] = []
+        self.find_tag, self.create_tag = self.catalogue.find_tag, self.catalogue.create_tag
         self.writes: list[tuple[int, str, str]] = []
         self._normalize = normalize or (lambda s: s)
 
     def get_product(self, product_id: int) -> Product:
-        return make_product(self.stored, self.stored_short).model_copy(update={"yoast": self.yoast})
+        return make_product(self.stored, self.stored_short).model_copy(
+            update={"yoast": self.yoast, "tags": self.stored_tags}
+        )
 
-    def update_content(self, product_id: int, description: str, short_description: str, meta_data) -> None:
+    def update_content(
+        self, product_id: int, description: str, short_description: str, meta_data, tag_ids=None
+    ) -> None:
+        self.stored_tags = self.catalogue.names(tag_ids) or self.stored_tags
         self.yoast = {
             name: self._normalize(item["value"])
             for item in meta_data for name, key in YOAST_KEYS.items() if item["key"] == key
@@ -200,7 +209,7 @@ def test_both_texts_are_written_and_backed_up():
 def test_short_description_mismatch_is_reported():
     events: list = []
     client = FakeClient(events)
-    client.update_content = lambda pid, d, s, m: (client.events.append("write"), setattr(client, "stored", d))
+    client.update_content = lambda pid, d, s, m, t=None: (client.events.append("write"), setattr(client, "stored", d))
     outcome, _ = run(client, RecordingStore(events))
     assert outcome is Outcome.MISMATCH  # stored short description is still "old short"
 

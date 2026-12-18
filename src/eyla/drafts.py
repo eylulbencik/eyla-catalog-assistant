@@ -13,7 +13,7 @@ from eyla.models import Product
 # The product inputs a draft is built from, plus date_modified: any edit in the store changes it.
 FINGERPRINT_FIELDS = (
     "name", "categories", "stone_types", "metal", "pearl_size", "pearl_shape", "stone_size",
-    "bracelet_sizes", "necklace_lengths", "clasp_types", "extension_chain", "date_modified",
+    "bracelet_sizes", "necklace_lengths", "clasp_types", "extension_chain", "tags", "date_modified",
 )
 
 

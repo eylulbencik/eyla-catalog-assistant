@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
+from fake_tags import FakeTagCatalogue
 from eyla.apply import Outcome, apply_description
 from eyla.autofill import run_autofill
 from eyla.backup import BackupStore, backup_fields
@@ -250,6 +251,8 @@ class Store:
         self.meta = {"_yoast_wpseo_linkdex": "55", "_yoast_wpseo_content_score": "30", **dict(other_meta)}
         self.puts: list[list[dict]] = []
         self.mangle = mangle or (lambda key, value: value)
+        self.catalogue = FakeTagCatalogue()
+        self.find_tag, self.create_tag = self.catalogue.find_tag, self.catalogue.create_tag
 
     def list_draft_products(self):
         return [self.product]
@@ -257,7 +260,7 @@ class Store:
     def get_product(self, product_id):
         return self.product
 
-    def update_content(self, product_id, description, short_description, meta_data):
+    def update_content(self, product_id, description, short_description, meta_data, tag_ids=None):
         self.puts.append(meta_data)
         for item in meta_data:
             self.meta[item["key"]] = self.mangle(item["key"], item["value"])
@@ -266,6 +269,7 @@ class Store:
         self.product = self.product.model_copy(update={
             "description": description, "short_description": short_description, "yoast": yoast,
             "eyla_generated": self.meta.get("_eyla_generated"), "meta_keys": list(self.meta),
+            "tags": self.catalogue.names(tag_ids) or self.product.tags,
         })
 
 

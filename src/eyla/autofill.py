@@ -11,13 +11,16 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
-from eyla.apply import build_meta_data, mismatched_fields, print_seo, seo_to_write, to_html
+from eyla.apply import (
+    build_meta_data, mismatched_fields, print_seo, print_tags, seo_to_write, tags_to_write, to_html,
+)
 from eyla.backup import backup_fields
 from eyla.edits import MARKER_KEY, TEXT_FIELDS, parse_marker
 from eyla.generator import DescriptionDraft
 from eyla.models import Product
 from eyla.retry import WriterError
 from eyla.short_description import UnsupportedProduct
+from eyla.tags import TAGS_FIELD, resolve_tag_ids
 from eyla.woo_client import WooError
 
 DEFAULT_LIMIT = 10
@@ -26,8 +29,15 @@ DEFAULT_LIMIT = 10
 class _Client(Protocol):
     def list_draft_products(self) -> list[Product]: ...
     def get_product(self, product_id: int) -> Product: ...
+    def find_tag(self, name: str) -> int | None: ...
+    def create_tag(self, name: str) -> int: ...
     def update_content(
-        self, product_id: int, description: str, short_description: str, meta_data: list[dict[str, str]]
+        self,
+        product_id: int,
+        description: str,
+        short_description: str,
+        meta_data: list[dict[str, str]],
+        tag_ids: list[int] | None = None,
     ) -> None: ...
 
 
@@ -161,6 +171,7 @@ def run_autofill(
             console.print(Panel(Text(description), title=f"Would write: {product.id} {product.name}: description"))
             console.print(Panel(Text(short_description), title="short_description"))
             print_seo(console, draft)
+            print_tags(console, draft)
             result.written += 1
             continue
 
@@ -182,12 +193,14 @@ def run_autofill(
                 console.print(f"[red]Backup failed[/red] {_label(product)} ({type(e).__name__}): nothing written.")
                 continue
             seo = seo_to_write(draft, current, console)
+            tags = tags_to_write(draft, current, console)
+            tag_ids = resolve_tag_ids(client, tags) if tags else None  # the only place tags are created
             meta_data = build_meta_data(
                 draft, description, short_description, seo,
                 provider=generator.provider, model=generator.model, now=now(),
-                previous=current.eyla_generated,
+                previous=current.eyla_generated, tags=tags,
             )
-            client.update_content(product.id, description, short_description, meta_data)
+            client.update_content(product.id, description, short_description, meta_data, tag_ids)
         except WooError as e:
             result.errors += 1
             console.print(f"[red]Error[/red] {_label(product)}: {escape(str(e))}", highlight=False)
@@ -195,7 +208,10 @@ def run_autofill(
         result.written += 1  # the write happened, so it counts towards the limit even if the check fails
 
         try:
-            sent = {"description": description, "short_description": short_description, **seo}
+            sent = {
+                "description": description, "short_description": short_description, **seo,
+                **({TAGS_FIELD: ", ".join(tags)} if tags else {}),
+            }
             mismatched = mismatched_fields(sent, client.get_product(product.id))
         except WooError as e:
             result.errors += 1

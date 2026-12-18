@@ -8,6 +8,7 @@ import pytest
 from rich.console import Console
 
 import eyla
+from fake_tags import FakeTagCatalogue
 from eyla.autofill import MARKER_KEY, run_autofill
 from eyla.fallback import FallbackGenerator
 from eyla.generator import FakeIntroWriter, SuggestionGenerator
@@ -36,6 +37,8 @@ class FakeClient:
         self.products = {p.id: p for p in products}
         self.fail_on = set(fail_on)
         self.writes: list[tuple[int, str, str, list[dict]]] = []
+        self.catalogue = FakeTagCatalogue()
+        self.find_tag, self.create_tag = self.catalogue.find_tag, self.catalogue.create_tag
 
     def list_draft_products(self):
         return list(self.products.values())
@@ -43,7 +46,7 @@ class FakeClient:
     def get_product(self, product_id):
         return self.products[product_id]
 
-    def update_content(self, product_id, description, short_description, meta_data):
+    def update_content(self, product_id, description, short_description, meta_data, tag_ids=None):
         if product_id in self.fail_on:
             raise WooError("HTTP 500 while writing texts")
         self.writes.append((product_id, description, short_description, meta_data))
@@ -51,6 +54,7 @@ class FakeClient:
         self.products[product_id] = self.products[product_id].model_copy(update={
             "description": description, "short_description": short_description,
             "yoast": {names[m["key"]]: m["value"] for m in meta_data if m["key"] in names},
+            "tags": self.catalogue.names(tag_ids) or self.products[product_id].tags,
         })
 
 
@@ -205,11 +209,12 @@ def test_meta_data_is_written_with_the_texts_in_one_call():
     assert re.fullmatch(r"(any|pearl)-\d+", template_id)
     assert marker == {
         "description": description, "short_description": short, "generated_at": "2026-12-13T09:30:05Z",
-        "seo_title": "Product 5 | Eyla",
+        "seo_title": "Product 5 | Eyla", "tags": "tatlı su incisi, inci",
         "fields": {
             "description": {"provider": "fake", "model": "test-model"},
             "short_description": {"provider": "template", "model": template_id},
             "seo_title": {"provider": "code", "model": ""},
+            "tags": {"provider": "code", "model": ""},
         },
     }
     assert result.written == 1 and "Written 1 / skipped 0 / errors 0" in log
