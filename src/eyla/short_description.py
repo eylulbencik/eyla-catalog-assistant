@@ -6,15 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from eyla.models import Product
-from eyla.text import fold
+from eyla.text import fold, lower_tr  # noqa: F401  (lower_tr is imported from here by other modules)
 
 
 class UnsupportedProduct(Exception):
     """The product has a material or type the templates do not know; it is skipped, never guessed."""
-
-
-def lower_tr(text: str) -> str:
-    return text.replace("İ", "i").replace("I", "ı").lower()
 
 
 def pearl_shapes_from_name(name: str, shape_words: list[str]) -> list[str]:
@@ -85,6 +81,11 @@ class ShortDescriptionBuilder:
             if kind in category:
                 return kind
         raise UnsupportedProduct(f"unknown product type (categories: {', '.join(product.categories) or 'none'})")
+
+    def material_terms(self) -> list[str]:
+        """The word each known material goes by in a sentence, folded: "inci" for the pearl, else its name."""
+        pearl = fold(self._cfg["pearl_term"])
+        return ["inci" if folded == pearl else folded for folded in self._materials]
 
     def materials(self, product: Product) -> list[str]:
         """Canonical material terms: pearl first, then the others in attribute order."""

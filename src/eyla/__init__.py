@@ -1,7 +1,9 @@
 import csv
 import json
 import re
+import functools
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from eyla import timing
 from eyla.apply import Outcome, apply_description, print_seo, print_tags
 from eyla.autofill import DEFAULT_LIMIT, run_autofill
 from eyla.backup import BackupStore, backup_fields
@@ -25,6 +28,8 @@ from eyla.retry import WriterError
 from eyla.seo_fill import DEFAULT_LIMIT as SEO_LIMIT, fill_all_missing, fill_seo
 from eyla.short_description import UnsupportedProduct
 from eyla.text import fold, size_range
+from eyla.vision import GeminiVisionWriter, VisionService, generate_vision, print_vision
+from eyla.vision_fill import fill_vision
 from eyla.woo_client import WooClient, WooError
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -115,6 +120,21 @@ def _split_provider(args: list[str], usage: str, console: Console) -> tuple[str 
     return provider, rest
 
 
+def _timed(command: Callable[[list[str]], None]) -> Callable[[list[str]], None]:
+    """Run a command with timing diagnostics: `--verbose` prints a line per external call, and the
+    summary table is always printed at the end (also after an error), on stderr."""
+
+    @functools.wraps(command)
+    def run(args: list[str]) -> None:
+        timing.configure(verbose="--verbose" in args)
+        try:
+            command([a for a in args if a != "--verbose"])
+        finally:
+            timing.print_summary()
+
+    return run
+
+
 def _build_generator(console: Console, provider: str | None) -> FallbackGenerator:
     """One generator per provider, in order; a provider without a key is skipped with a warning."""
     providers = build_providers(
@@ -134,11 +154,30 @@ def _build_generator(console: Console, provider: str | None) -> FallbackGenerato
     ])
 
 
+def _build_vision(console: Console) -> VisionService | None:
+    """The image model chain (main model, then the lite one), or None with a warning when there is no key."""
+    writers = []
+    for name, factory in (("gemini", GeminiVisionWriter.from_env), ("gemini-lite", GeminiVisionWriter.lite_from_env)):
+        try:
+            writers.append((name, factory()))
+        except WriterError as e:
+            console.print(f"[yellow]Warning:[/yellow] image analysis skipped, {name}: {e}", highlight=False)
+    if not writers:
+        return None
+    checker = SuggestionGenerator(
+        CONFIG_DIR / "description_template.json", CONFIG_DIR / "banned_phrases.json", FakeIntroWriter(), EXAMPLES_PATH,
+    )
+    return VisionService(writers, checker, CONFIG_DIR / "colors.json", CONFIG_DIR / "vision.json")
+
+
+@_timed
 def _draft(args: list[str]) -> None:
     """Print an LLM-written draft for one product. Read-only: nothing is written to WooCommerce."""
     console = Console()
-    usage = "eyla draft <product_id> [--provider gemini|gemini-lite|groq]"
+    usage = "eyla draft <product_id> [--fresh] [--provider gemini|gemini-lite|groq] [--verbose]"
     provider, ids = _split_provider(args, usage, console)
+    fresh = "--fresh" in ids
+    ids = [a for a in ids if a != "--fresh"]
     if len(ids) != 1:
         console.print(f"[red]Usage:[/red] {usage}")
         raise SystemExit(2)
@@ -151,8 +190,10 @@ def _draft(args: list[str]) -> None:
         with WooClient.from_env() as client:
             product = client.get_product(product_id)
         generator = _build_generator(console, provider)
-        prompt = generator.build_prompt(product)
-        draft = generator.generate(product)
+        generator.ensure_supported(product)  # before the image model is asked
+        found = generate_vision(_build_vision(console), product, console, fresh=fresh)  # the texts are written from it
+        prompt = generator.build_prompt(product, vision=found)
+        draft = generator.generate(product, vision=found)
         drafts = DraftStore(DRAFTS_DIR)
         if draft.banned_hits:  # not writable: `apply --write` should generate again
             drafts.delete(product.id)
@@ -166,6 +207,7 @@ def _draft(args: list[str]) -> None:
         raise SystemExit(1) from None
 
     generator.report(console)
+    console.print(Panel(Text("\n".join(generator.example_report(product))), title="Few-shot examples"))
     console.print(Panel(Text(prompt), title="Prompt"))
     not_sent = "Not sent: the meta description is already set, or there is no focus keyphrase."
     console.print(Panel(Text(draft.metadesc_prompt or not_sent), title="Meta description prompt"))
@@ -173,6 +215,7 @@ def _draft(args: list[str]) -> None:
     console.print(Panel(Text(draft.short_description), title="Short description"))
     print_seo(console, draft)
     print_tags(console, draft)
+    print_vision(console, draft.vision, product)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
     console.print(f"[bold]Banned phrases:[/bold] {hits or 'none'}", highlight=False)
 
@@ -231,10 +274,11 @@ def _backup(product_id_arg: str) -> None:
     console.print(f"Saved {len(fields)} fields for #{product.id} {product.name} to {BACKUP_DB}", highlight=False)
 
 
+@_timed
 def _apply(args: list[str]) -> None:
     """Preview a generated description; with --write and a typed "y", back up and write it."""
     console = Console()
-    usage = "eyla apply <product_id> [--write] [--fresh] [--provider gemini|gemini-lite|groq]"
+    usage = "eyla apply <product_id> [--write] [--fresh] [--provider gemini|gemini-lite|groq] [--verbose]"
     provider, args = _split_provider(args, usage, console)
     write, fresh = "--write" in args, "--fresh" in args
     ids = [a for a in args if a not in ("--write", "--fresh")]
@@ -254,6 +298,7 @@ def _apply(args: list[str]) -> None:
                 client, generator, BackupStore(BACKUP_DB), product_id,
                 write=write, ask=input, console=console, report=generator.report,
                 drafts=DraftStore(DRAFTS_DIR), fresh=fresh, wanted_provider=provider,
+                vision=_build_vision(console),
             )
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -300,6 +345,32 @@ def _seo(args: list[str]) -> None:
         raise SystemExit(1)
 
 
+@_timed
+def _vision(args: list[str]) -> None:
+    """Colors (as tags) and empty image alt texts only. Dry run by default; --write asks first."""
+    console = Console()
+    usage = "eyla vision <product_id> [--write] [--fresh] [--verbose]"
+    write, fresh = "--write" in args, "--fresh" in args
+    ids = [a for a in args if a not in ("--write", "--fresh")]
+    if len(ids) != 1 or not ids[0].isdigit():
+        console.print(f"[red]Usage:[/red] {usage}")
+        raise SystemExit(2)
+    try:
+        with WooClient.from_env() as client:
+            vision = _build_vision(console)
+            if vision is None:
+                raise WriterError("No vision model is configured; set GEMINI_API_KEY in .env")
+            BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
+            outcome = fill_vision(
+                client, vision, BackupStore(BACKUP_DB), int(ids[0]), write=write, fresh=fresh, ask=input, console=console,
+            )
+    except (WooError, WriterError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise SystemExit(1) from None
+    if outcome in (Outcome.BACKUP_FAILED, Outcome.MISMATCH):
+        raise SystemExit(1)
+
+
 def _autofill(args: list[str]) -> None:
     """Fill empty draft products with generated texts. Unattended: no prompt, dry run by default."""
     console = Console()
@@ -328,7 +399,7 @@ def _autofill(args: list[str]) -> None:
             BACKUP_DB.parent.mkdir(parents=True, exist_ok=True)
             result = run_autofill(
                 client, generator, BackupStore(BACKUP_DB), write=write, limit=limit, console=console, missing_fields=_missing_fields,
-                product_id=product_id,
+                product_id=product_id, vision=_build_vision(console),
             )
     except (WooError, WriterError) as e:
         console.print(f"[red]Error:[/red] {e}")
@@ -451,6 +522,9 @@ def main() -> None:
         return
     if args and args[0] == "seo":
         _seo(args[1:])
+        return
+    if args and args[0] == "vision":
+        _vision(args[1:])
         return
     if args and args[0] == "autofill":
         _autofill(args[1:])

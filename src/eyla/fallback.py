@@ -5,6 +5,7 @@ from rich.console import Console
 from eyla.generator import DescriptionDraft, IntroWriter, SuggestionGenerator
 from eyla.models import Product
 from eyla.retry import NETWORK_ERRORS, WriterError
+from eyla.vision import VisionDraft
 
 
 FALLBACK_WARNING = "Fallback provider wrote this draft, read carefully."
@@ -28,11 +29,17 @@ class FallbackGenerator:
         self.model: str | None = None
         self.fell_back = False
 
-    def build_prompt(self, product: Product) -> str:
-        return self._generators[0][1].build_prompt(product)
+    def build_prompt(self, product: Product, vision: VisionDraft | None = None) -> str:
+        return self._generators[0][1].build_prompt(product, vision=vision)
 
-    def generate(self, product: Product) -> DescriptionDraft:
-        return self._first_working(lambda generator: generator.generate(product))
+    def example_report(self, product: Product) -> list[str]:
+        return self._generators[0][1].example_report(product)
+
+    def ensure_supported(self, product: Product) -> None:
+        self._generators[0][1].ensure_supported(product)
+
+    def generate(self, product: Product, vision: VisionDraft | None = None) -> DescriptionDraft:
+        return self._first_working(lambda generator: generator.generate(product, vision=vision))
 
     def generate_seo(self, product: Product) -> DescriptionDraft:
         return self._first_working(lambda generator: generator.generate_seo(product))

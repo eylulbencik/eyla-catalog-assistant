@@ -22,6 +22,16 @@ def _attribute_options(attributes: list[dict[str, Any]], slug: str) -> list[str]
     return []
 
 
+class ProductImage(BaseModel):
+    """One product image: the media id, its URL and the alt text stored in the media library."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    src: str
+    alt: str = ""
+
+
 class Product(BaseModel):
     """Read-only snapshot of a WooCommerce product."""
 
@@ -43,6 +53,7 @@ class Product(BaseModel):
     clasp_types: list[str]
     extension_chain: list[str]
     image_urls: list[str]
+    images: list[ProductImage] = []  # same images as image_urls, with media ids and alt texts
     description: str = ""
     short_description: str = ""
     date_modified: str = ""
@@ -72,6 +83,11 @@ class Product(BaseModel):
             clasp_types=_attribute_options(attributes, "kilit-turu"),
             extension_chain=_attribute_options(attributes, "uzatma-zinciri"),
             image_urls=[img["src"] for img in data.get("images", [])],
+            images=[
+                ProductImage(id=img["id"], src=img["src"], alt=html.unescape(img.get("alt") or ""))
+                for img in data.get("images", [])
+                if img.get("id") and img.get("src")  # an image without a media id cannot get an alt text
+            ],
             description=data.get("description") or "",
             short_description=data.get("short_description") or "",
             date_modified=data.get("date_modified") or "",

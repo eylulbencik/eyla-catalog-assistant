@@ -21,6 +21,10 @@ from eyla.models import Product
 from eyla.retry import WriterError
 from eyla.short_description import UnsupportedProduct
 from eyla.tags import TAGS_FIELD, resolve_tag_ids
+from eyla.vision import (
+    VisionService, alt_backup_fields, alt_targets, generate_vision, merged_tags, new_color_tags, print_vision,
+    vision_marker_values, write_alts,
+)
 from eyla.woo_client import WooError
 
 DEFAULT_LIMIT = 10
@@ -39,6 +43,7 @@ class _Client(Protocol):
         meta_data: list[dict[str, str]],
         tag_ids: list[int] | None = None,
     ) -> None: ...
+    def update_image_alt(self, media_id: int, alt_text: str) -> None: ...
 
 
 class _Store(Protocol):
@@ -109,6 +114,7 @@ def run_autofill(
     missing_fields: Callable[[Product], list[str]],
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     product_id: int | None = None,
+    vision: VisionService | None = None,
 ) -> AutofillResult:
     """Fill eligible drafts in ascending id order until `limit` are written. Without `write`
     nothing is sent to the store (and `limit` counts what would be written).
@@ -151,7 +157,10 @@ def run_autofill(
             continue
 
         try:
-            draft = generator.generate(product)
+            if vision:
+                generator.ensure_supported(product)  # before the image model is asked
+            found = generate_vision(vision, product, console)  # the facts the texts are written from
+            draft = generator.generate(product, vision=found)
         except UnsupportedProduct as e:
             skip("unsupported product", f"unsupported product: {e}")
             continue
@@ -172,6 +181,8 @@ def run_autofill(
             console.print(Panel(Text(short_description), title="short_description"))
             print_seo(console, draft)
             print_tags(console, draft)
+            if vision:
+                print_vision(console, draft.vision, product)
             result.written += 1
             continue
 
@@ -186,19 +197,28 @@ def run_autofill(
             if reason := ineligible_reason(current):
                 skip("changed in store", f"changed in store since listing: {reason}")
                 continue
+            colors = draft.vision.colors if draft.vision else []
+            targets = alt_targets(draft.vision, current)  # only images whose alt is still empty
             try:
-                store.save(current.id, backup_fields(current))
+                store.save(current.id, {**backup_fields(current), **alt_backup_fields(current, targets)})
             except Exception as e:  # any backup failure must stop the write
                 result.errors += 1
                 console.print(f"[red]Backup failed[/red] {_label(product)} ({type(e).__name__}): nothing written.")
                 continue
             seo = seo_to_write(draft, current, console)
             tags = tags_to_write(draft, current, console)
-            tag_ids = resolve_tag_ids(client, tags) if tags else None  # the only place tags are created
+            all_tags = merged_tags(tags, current, colors)  # code tags plus the colors
+            tag_ids = resolve_tag_ids(client, all_tags) if all_tags else None  # the only place tags are created
+            written_alts = write_alts(client, targets, console)
             meta_data = build_meta_data(
                 draft, description, short_description, seo,
                 provider=generator.provider, model=generator.model, now=now(),
                 previous=current.eyla_generated, tags=tags,
+                vision_values=vision_marker_values(
+                    new_color_tags(tags, current, colors), written_alts, draft.vision.visual_summary if draft.vision else ""
+                ),
+                vision_provider=draft.vision.provider if draft.vision else None,
+                vision_model=draft.vision.model if draft.vision else None,
             )
             client.update_content(product.id, description, short_description, meta_data, tag_ids)
         except WooError as e:
@@ -210,7 +230,7 @@ def run_autofill(
         try:
             sent = {
                 "description": description, "short_description": short_description, **seo,
-                **({TAGS_FIELD: ", ".join(tags)} if tags else {}),
+                **({TAGS_FIELD: ", ".join(all_tags)} if all_tags else {}),
             }
             mismatched = mismatched_fields(sent, client.get_product(product.id))
         except WooError as e:

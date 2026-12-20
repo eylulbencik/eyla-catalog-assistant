@@ -224,7 +224,8 @@ def test_intro_prompt_contains_every_intro_example(generator):
     prompt = generator.build_prompt(make_product())
     assert EXAMPLES_HEADER in prompt
     for example in load_examples()["intro"]:
-        assert (f"{example['p1']}\n\n{example['p2']}" in prompt) == ("pearl" in example["classes"])
+        used = "pearl" in example["classes"] and not example.get("requires_name")  # a plain name: no gated example
+        assert (f"{example['p1']}\n\n{example['p2']}" in prompt) == used
 
 
 def test_examples_come_before_the_product_facts(generator):
@@ -316,7 +317,7 @@ def test_no_craft_phrase_and_no_example_contains_a_banned_phrase(generator):
     offenders = {text: hits for text in texts if (hits := generator.find_banned(text))}
     assert offenders == {}
     assert "incelikle elde hazırlandı" in craft and "incelikle elde örüldü" not in craft
-    assert len(examples["intro"]) == 6 and "short" not in examples
+    assert len(examples["intro"]) == 5 and "short" not in examples
 
 
 def _plain_product() -> Product:
@@ -446,8 +447,8 @@ def test_examples_are_used_only_for_their_own_classes(generator):
     marker = "Examples of the desired style"
     examples = load_examples()["intro"]
     stone_only = [e for e in examples if e["classes"] == ["stone"]]
-    pearl_ones = [e for e in examples if "pearl" in e["classes"]]
-    assert len(stone_only) == 3 and len(pearl_ones) == 3
+    pearl_ones = [e for e in examples if "pearl" in e["classes"] and not e.get("requires_name")]
+    assert len(stone_only) == 3 and len(pearl_ones) == 1
     text = lambda e: f"{e['p1']}\n\n{e['p2']}"
     stone_prompt = generator.build_prompt(STONE_ONLY)
     assert marker in stone_prompt and all(text(e) in stone_prompt for e in stone_only)

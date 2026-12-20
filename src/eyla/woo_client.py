@@ -5,6 +5,7 @@ from typing import Self
 import httpx
 from dotenv import load_dotenv
 
+from eyla import timing
 from eyla.models import Product
 from eyla.text import fold
 
@@ -100,8 +101,9 @@ class WooClient:
     def create_tag(self, name: str) -> int:
         """POST /products/tags. If the tag appeared in the meantime, WooCommerce answers with its id."""
         try:
-            response = self._http.post("/wp-json/wc/v3/products/tags", json={"name": name})
-            response.raise_for_status()
+            with timing.call("woo POST", "tag"):
+                response = self._http.post("/wp-json/wc/v3/products/tags", json={"name": name})
+                response.raise_for_status()
         except httpx.HTTPStatusError as e:
             existing = _existing_term_id(e.response)
             if existing is not None:
@@ -113,13 +115,31 @@ class WooClient:
             raise WooError(f"Connection error: {type(e).__name__}") from None
         return int(response.json()["id"])
 
-    def update_meta(self, product_id: int, meta_data: list[dict[str, str]]) -> None:
-        """PUT /products/<id> with ONLY meta_data: the texts are not part of the request."""
-        self._put(product_id, {"meta_data": meta_data})
+    def update_meta(
+        self, product_id: int, meta_data: list[dict[str, str]], tag_ids: list[int] | None = None
+    ) -> None:
+        """PUT /products/<id> with ONLY meta_data (and tags, when given): the texts are not part of the request."""
+        body: dict[str, object] = {"meta_data": meta_data}
+        if tag_ids is not None:
+            body["tags"] = [{"id": tag_id} for tag_id in tag_ids]
+        self._put(product_id, body)
+
+    def update_image_alt(self, media_id: int, alt_text: str) -> None:
+        """POST /wp/v2/media/<id> with ONLY alt_text (the WordPress media library, not WooCommerce)."""
+        try:
+            with timing.call("woo POST", f"image {media_id} alt"):
+                self._http.post(f"/wp-json/wp/v2/media/{media_id}", json={"alt_text": alt_text}).raise_for_status()
+        except httpx.HTTPStatusError as e:
+            raise WooError(f"HTTP {e.response.status_code} while writing an image alt text") from None
+        except httpx.TimeoutException as e:
+            raise WooError(f"{self._timed_out(e)} while writing an image alt text") from None
+        except httpx.RequestError as e:
+            raise WooError(f"Connection error: {type(e).__name__}") from None
 
     def _put(self, product_id: int, body: dict[str, object]) -> None:
         try:
-            self._http.put(f"/wp-json/wc/v3/products/{product_id}", json=body).raise_for_status()
+            with timing.call("woo PUT", f"product {product_id} ({', '.join(body)})"):
+                self._http.put(f"/wp-json/wc/v3/products/{product_id}", json=body).raise_for_status()
         except httpx.HTTPStatusError as e:
             raise WooError(f"HTTP {e.response.status_code} while writing texts") from None
         except httpx.TimeoutException as e:
@@ -131,8 +151,9 @@ class WooClient:
 
     def _get(self, path: str, **params: str | int) -> httpx.Response:
         try:
-            response = self._http.get(path, params=params)
-            response.raise_for_status()
+            with timing.call("woo GET", path.removeprefix("/wp-json/wc/v3/")):
+                response = self._http.get(path, params=params)
+                response.raise_for_status()
         except httpx.HTTPStatusError as e:
             code = e.response.status_code
             hint = {401: "invalid credentials", 403: "forbidden", 404: "address not found"}.get(code, "")

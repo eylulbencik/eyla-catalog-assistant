@@ -20,6 +20,10 @@ from eyla.models import Product
 from eyla.seo import CODE_FIELDS, CODE_PROVIDER, YOAST_KEYS
 from eyla.short_description import UnsupportedProduct
 from eyla.tags import TAGS_FIELD, TAGS_PROVIDER, resolve_tag_ids, same_tags
+from eyla.vision import (
+    VISION_FIELDS, VisionService, alt_backup_fields, alt_targets, generate_vision, merged_tags, new_color_tags,
+    print_vision, vision_marker_values, write_alts,
+)
 
 CONFIRM_PROMPT = "Write to the store? [y/N] "
 TEMPLATE_PROVIDER = "template"  # drafts saved before the LLM wrote the short description
@@ -48,6 +52,7 @@ class _Client(Protocol):
         meta_data: list[dict[str, str]],
         tag_ids: list[int] | None = None,
     ) -> None: ...
+    def update_image_alt(self, media_id: int, alt_text: str) -> None: ...
 
 
 class _Store(Protocol):
@@ -124,6 +129,9 @@ def build_meta_data(
     now: datetime,
     previous: str | None = None,
     tags: list[str] = [],
+    vision_values: dict[str, str] | None = None,
+    vision_provider: str | None = None,
+    vision_model: str | None = None,
 ) -> list[dict[str, str]]:
     """The meta_data of the write: the Yoast keys, then the `_eyla_generated` marker.
 
@@ -149,6 +157,11 @@ def build_meta_data(
         fields[TAGS_FIELD] = {"provider": TAGS_PROVIDER, "model": ""}
     elif TAGS_FIELD in old and TAGS_FIELD in old.get("fields", {}):
         values[TAGS_FIELD], fields[TAGS_FIELD] = old[TAGS_FIELD], old["fields"][TAGS_FIELD]
+    for name, value in (vision_values or {}).items():  # colors, alt_text: written by the image model
+        values[name], fields[name] = value, {"provider": vision_provider, "model": vision_model}
+    for name in VISION_FIELDS:  # kept as they were when this write did not touch them
+        if name not in values and name in old and name in old.get("fields", {}):
+            values[name], fields[name] = old[name], old["fields"][name]
     marker = {**values, "fields": fields, "generated_at": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
     return [
         *({"key": YOAST_KEYS[name], "value": value} for name, value in seo.items()),
@@ -208,6 +221,7 @@ def apply_description(
     drafts: DraftStore | None = None,
     fresh: bool = False,
     wanted_provider: str | None = None,
+    vision: VisionService | None = None,
 ) -> Outcome:
     """Preview a generated description and, only when approved, write it to the store.
 
@@ -222,7 +236,10 @@ def apply_description(
         draft, provider, model = saved.draft, saved.provider, saved.model
     else:
         try:
-            draft = generator.generate(product)
+            if vision:
+                generator.ensure_supported(product)  # before the image model is asked
+            found = generate_vision(vision, product, console, fresh=fresh)  # the facts the texts are written from
+            draft = generator.generate(product, vision=found)
         except UnsupportedProduct as e:
             if drafts:
                 drafts.delete(product.id)
@@ -252,6 +269,8 @@ def apply_description(
 
     print_seo(console, draft)
     print_tags(console, draft)
+    if draft.vision or vision:
+        print_vision(console, draft.vision, product)
     if not saved:
         report(console)
     hits = ", ".join(f"{phrase} ({group})" for group, phrase in draft.banned_hits)
@@ -269,23 +288,33 @@ def apply_description(
         return Outcome.DECLINED
 
     current = client.get_product(product.id)  # generating and confirming take a while
+    colors = draft.vision.colors if draft.vision else []
+    targets = alt_targets(draft.vision, current)  # only images whose alt is still empty
     try:
-        store.save(current.id, backup_fields(current))
+        store.save(current.id, {**backup_fields(current), **alt_backup_fields(current, targets)})
     except Exception as e:  # any backup failure must stop the write
         console.print(f"[red]Backup failed ({type(e).__name__}): nothing written.[/red]")
         return Outcome.BACKUP_FAILED
 
     seo = seo_to_write(draft, current, console)
     tags = tags_to_write(draft, current, console)
-    tag_ids = resolve_tag_ids(client, tags) if tags else None  # the only place tags are created
+    all_tags = merged_tags(tags, current, colors)  # code tags plus the colors
+    tag_ids = resolve_tag_ids(client, all_tags) if all_tags else None  # the only place tags are created
+    written_alts = write_alts(client, targets, console)
+    written_colors = new_color_tags(tags, current, colors)
     meta_data = build_meta_data(
         draft, new["description"], new["short_description"], seo,
         provider=provider, model=model,
         now=now(), previous=current.eyla_generated, tags=tags,
+        vision_values=vision_marker_values(
+            written_colors, written_alts, draft.vision.visual_summary if draft.vision else ""
+        ),
+        vision_provider=draft.vision.provider if draft.vision else None,
+        vision_model=draft.vision.model if draft.vision else None,
     )
     client.update_content(product.id, new["description"], new["short_description"], meta_data, tag_ids)
 
-    sent = {**new, **seo, **({TAGS_FIELD: ", ".join(tags)} if tags else {})}
+    sent = {**new, **seo, **({TAGS_FIELD: ", ".join(all_tags)} if all_tags else {})}
     mismatched = mismatched_fields(sent, client.get_product(product.id))
     if mismatched:
         console.print("[red]Written, but the stored text does not match what was sent. Check the store.[/red]")

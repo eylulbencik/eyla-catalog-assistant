@@ -7,6 +7,8 @@ from typing import TypeVar
 import httpcore
 import httpx
 
+from eyla import timing
+
 try:  # google-genai talks through httpx2, a separate library whose errors are not httpx's
     import httpx2
 except ImportError:  # pragma: no cover
@@ -94,17 +96,26 @@ def with_retry(
     """
     rate_limits = 0
     for attempt in range(retries + 1):
+        started = time.perf_counter()
         try:
             try:
-                return fn()
+                result = fn()
+                timing.attempt(attempt + 1, time.perf_counter() - started, "ok")
+                return result
             except TIMEOUT_ERRORS:
                 raise TransientError(TIMED_OUT) from None
             except NETWORK_ERRORS:
                 raise TransientError("network error") from None
         except TransientError as e:
             rate_limits += isinstance(e, RateLimited)
-            if attempt == retries or rate_limits > RATE_LIMIT_RETRIES:
+            final = attempt == retries or rate_limits > RATE_LIMIT_RETRIES
+            timing.attempt(attempt + 1, time.perf_counter() - started, timing.retry_outcome(e, final=final))
+            if final:
                 e.retries = attempt
                 raise
+            timing.backoff(attempt + 1, base_delay * 2**attempt)
             sleep(base_delay * 2**attempt)
+        except Exception as e:  # not retried: the caller gets it as it is
+            timing.attempt(attempt + 1, time.perf_counter() - started, f"failed: {e}")
+            raise
     raise AssertionError("unreachable")
