@@ -1,3 +1,4 @@
+import html
 from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict
@@ -11,13 +12,13 @@ _YOAST_FIELDS = {
 
 
 def _attribute_options(attributes: list[dict[str, Any]], slug: str) -> list[str]:
-    """Return the options of a global attribute, matched by slug.
+    """Return the options of a global attribute, matched by slug. The API sends term names HTML-escaped.
 
     WooCommerce prefixes global attribute slugs with "pa_", so both forms are accepted.
     """
     for attr in attributes:
         if attr.get("slug") in (slug, f"pa_{slug}"):
-            return [str(option) for option in attr.get("options", [])]
+            return [html.unescape(str(option)) for option in attr.get("options", [])]
     return []
 
 
@@ -55,10 +56,10 @@ class Product(BaseModel):
         attributes = data.get("attributes", [])
         return cls(
             id=data["id"],
-            name=data["name"],
+            name=html.unescape(data["name"]),
             status=data["status"],
             price=data.get("price") or None,  # WooCommerce sends "" when empty
-            categories=[c["name"] for c in data.get("categories", [])],
+            categories=[html.unescape(c["name"]) for c in data.get("categories", [])],
             # Slugs are the store's own identifiers, so they stay in Turkish.
             stone_types=_attribute_options(attributes, "tas-turu"),
             metal=_attribute_options(attributes, "metal"),
@@ -74,7 +75,7 @@ class Product(BaseModel):
             description=data.get("description") or "",
             short_description=data.get("short_description") or "",
             date_modified=data.get("date_modified") or "",
-            tags=[t["name"] for t in data.get("tags", [])],
+            tags=[html.unescape(t["name"]) for t in data.get("tags", [])],
             meta_keys=[m["key"] for m in data.get("meta_data", []) if "key" in m],
             eyla_generated=next(
                 (str(m.get("value", "")) for m in data.get("meta_data", []) if m.get("key") == "_eyla_generated"),

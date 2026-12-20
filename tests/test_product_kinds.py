@@ -232,3 +232,21 @@ def test_worn_short_sentence_is_accepted_with_body_words():
 def test_worn_care_is_unchanged():
     g = generator()
     assert g._care_lines(make_product("Küpe")) == g._template["fixed_text"]["care"]
+
+
+# --- HTML-escaped text from the API -------------------------------------------------------------
+
+def test_api_text_is_unescaped_but_html_fields_are_kept():
+    product = Product.from_api({
+        "id": 1, "name": "Altın &amp; Charm", "status": "draft", "price": "",
+        "categories": [{"name": "Takı &amp; Aksesuar"}],
+        "tags": [{"name": "altın &amp; charm"}],
+        "attributes": [{"slug": "pa_metal", "options": ["Altın &amp; Gümüş"]}],
+        "description": "<p>A &amp; B</p>", "short_description": "<p>x &amp; y</p>",
+    })
+    assert product.name == "Altın & Charm"
+    assert product.categories == ["Takı & Aksesuar"]
+    assert product.tags == ["altın & charm"]
+    assert product.metal == ["Altın & Gümüş"]
+    assert product.description == "<p>A &amp; B</p>"  # real HTML stays as it is
+    assert product.short_description == "<p>x &amp; y</p>"
