@@ -1,37 +1,169 @@
 # Eyla Catalog Assistant
 
-## Problem
-I built and maintain the e-commerce website (WordPress + WooCommerce) for my mother's handmade jewelry business, where she uploads each piece with a name, photos, price and stone type. Writing descriptions, tags, SEO fields and image alt text for every product is tedious and time-consuming for her, so these fields usually stay empty, which hurts both search visibility and sales. This tool will read products from the WooCommerce REST API, draft these texts in her own writing style, back up each product before any change, and never touch factual fields like price, stone type, size or stock.
+An LLM-powered assistant that writes product content for a small handmade jewelry WooCommerce store in the owner's voice, and does it safely: it only fills empty text fields, backs up everything before a write, and verifies the result.
+I built and maintain the site; writing product texts by hand was tedious for my mother, who makes every piece, so those fields usually stayed empty.
 
-## What it does now
-- Reads products **read-only** from the WooCommerce REST API into a frozen Pydantic `Product` model.
-- Warns about missing attributes per category.
-- Builds a description draft from `config/description_template.json`: fixed blocks, spec lines from product attributes, and an LLM-written intro.
-- Builds the Yoast SEO fields (see below).
-- Flags banned phrases from `config/banned_phrases.json`, using Turkish-aware case folding and suffix matching.
+## Highlights
 
-## Design
-- `IntroWriter` is a `Protocol` and is injected into the generator, so the LLM provider can be swapped without touching the rest of the code.
-- `FakeIntroWriter` returns deterministic text, so tests run without network or API calls.
-- The tool never changes price, stock, size or stone type.
+- **Provider chain with fallback:** Gemini → Gemini lite → Groq, with retry and exponential backoff.
+- **Guards with regeneration and template fallback:** every text is checked, regenerated up to 3 times, then replaced by a template or left out.
+- **Gemini vision with constrained colors:** colors come only from an allowed list; alt texts are checked against the product's attributes.
+- **Safe automation:** a SQLite backup before every write and re-fetch verification after it.
 
-## AI providers
-Each draft is written by one provider from start to finish. The chain is:
+Python 3.12 · Pydantic · httpx · Gemini (text + vision) · Groq · SQLite · GitHub Actions · pytest
 
-| `--provider` | Model (override) | When it is used |
+## What it generates
+
+| Field | Written by | Notes |
 |---|---|---|
-| `gemini` | `gemini-3.8-flash` (`GEMINI_MODEL`) | first choice |
-| `gemini-lite` | `gemini-3.5-flash-lite` (`GEMINI_FALLBACK_MODEL`) | the main model failed; free-tier quotas are per model |
-| `groq` | `openai/gpt-oss-120b` (`GROQ_MODEL`) | both Gemini models failed |
+| Description | LLM (intro) + code (the rest) | Intro is 2 paragraphs; stone meaning, specs, care, styling tip, packaging and shipping lines come from `config/` and the product's attributes |
+| Short description | LLM, template fallback | One sentence + a spec line (materials · metal · sizes) built by code |
+| Yoast focus keyphrase, SEO title | code | `<main material> <type>` and `<name> \| <brand>` (max 60 chars) |
+| Yoast meta description | LLM | 120–155 chars, keyphrase exactly once |
+| Tags | code | From attributes, plus colors from vision |
+| Colors, image alt texts | Gemini vision | Colors limited to `config/colors.json`; alt text only for images whose alt is empty |
 
-Server errors, network errors and timeouts are retried 3 times before moving on; HTTP 429 (quota) only once. `--provider` forces one provider, without fallback. Both Gemini writers use `GEMINI_API_KEY`.
+### Example (draft for product #52540, Turkish)
 
-**Structure words:** `iki katmanlı`, `katmanlı`, `çift sıra`, `iki sıra`, `üç sıra` and `zincir` (chain) may appear in generated text only if the product name contains them (`structure_guard` in `config/description_template.json`).
+**Pastella Sarmal Tatlı Su İncisi Kolye**
 
-## Provider choice
-Gemini main → Gemini lite → Groq `gpt-oss-120b`.
+**Intro (LLM)**
 
-The Groq model was compared on 4 products (52540, 52573, 52588, 52526):
+> Beyaz ve pembe tonlarındaki iki sıra gerçek tatlı su incisi tanelerini elde dizerek hazırladık.
+>
+> Doğanın bir armağanı olan incilerin form ve tonlarındaki küçük farklılıklar, bu tasarımı tamamen size özel kılar. ✨
+
+**Specs (code)**
+
+```text
+Materyal: Tatlı Su İncisi
+Metal: Paslanmaz Çelik
+İnci boyutu: 7-8 mm
+Kilit: Istakoz kilit
+Kolye boyu: 40 cm, 45 cm, 50 cm
+Uzatma zinciri: Var (5 cm)
+```
+
+**Fixed lines (config)**
+
+```text
+Bakım
+• Parfüm, saç spreyi ve makyaj ürünleriyle temas ettirmeyin.
+• Sabun ve deterjanla yıkamayın.
+• Ultrasonik veya buharlı temizleyicide temizlemeyin.
+• Yüksek sıcaklıktan uzak tutun.
+• Diğer takılarla aynı yerde saklamayın.
+
+Takınız kombininizin son dokunuşu, günün sonunda
+ilk çıkardığınız parça olsun 🌙
+
+Takınız, el emeğine yakışır bir özenle paketlenip
+size ulaştırılır 🤍
+
+🚚 Siparişiniz 24 saat içinde kargoda.
+```
+
+**Short description**
+
+```text
+Gerçek tatlı su incileriyle sarmal kolye, günlük
+kombinleri şık şekilde tamamlar 🐚
+Tatlı Su İncisi · Paslanmaz Çelik · 40–50 cm
+```
+
+**Tags (code):** beyaz, inci, kolye, paslanmaz çelik, pembe, tatlı su incisi
+
+**Colors (vision):** beyaz, pembe
+
+**Alt text (vision):** Pastella iki sıra tatlı su incisi kolye boyunda sergilenirken beyaz ve pembe tonları görünür.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    WC[(WooCommerce REST API)] -->|read-only| P[Product model]
+    P --> V[Vision: Gemini<br/>colors, alt texts]
+    P --> G[Generators<br/>code + LLM intro / short / meta]
+    V --> G
+    G --> GR{Guards}
+    GR -->|rejected| G
+    GR -->|3 failures| T[Template fallback]
+    GR -->|ok| D[Draft + preview]
+    T --> D
+    D -->|y/N or --write| B[(SQLite backup)]
+    B --> W[Write text fields]
+    W --> WC
+    WC -->|re-fetch| VF[Verify]
+```
+
+<details><summary>Module map</summary>
+
+| Module (`src/eyla/`) | Role |
+|---|---|
+| `__init__.py` | CLI entry point and all subcommands |
+| `woo_client.py` | WooCommerce / WordPress REST client (reads, restricted PUTs, tags, media alt text) |
+| `models.py` | Frozen Pydantic `Product` parsed from the API |
+| `generator.py` | `SuggestionGenerator`, `IntroWriter` Protocol, prompts, guards, regeneration |
+| `gemini_writer.py`, `groq_writer.py` | `IntroWriter` implementations |
+| `fallback.py` | Provider chain Gemini → Gemini lite → Groq |
+| `retry.py` | Retry with exponential backoff, error classification |
+| `short_description.py` | Short description rules, validation and template fallback |
+| `seo.py`, `seo_fill.py` | Yoast fields: code-built parts, meta description checks, `eyla seo` |
+| `tags.py` | Tags built from attributes |
+| `vision.py`, `vision_fill.py` | Gemini vision for colors and alt texts, `eyla vision` |
+| `apply.py` | Preview, y/N, backup, write, re-fetch verification |
+| `autofill.py` | Unattended run over eligible draft products |
+| `backup.py` | Append-only SQLite history of old values |
+| `drafts.py` | Saved drafts so `--write` writes what was previewed |
+| `edits.py` | Edit-rate analysis of the owner's changes |
+| `compare.py` | Side-by-side model comparison |
+| `timing.py` | Per-call timing diagnostics |
+| `text.py` | Turkish-aware case folding and helpers |
+
+</details>
+
+## Design decisions
+
+- **Code vs LLM.** Anything deterministic (specs, care, keyphrase, title, tags, fixed lines) is built by code; the LLM only writes language: the intro, the short sentence, the meta description.
+- **`IntroWriter` Protocol.** The generator depends on the Protocol, not a vendor. `FakeIntroWriter` makes tests run offline.
+- **Provider chain with retry.** Gemini → Gemini lite (free-tier quotas are per model) → Groq `openai/gpt-oss-120b`. Server errors, network errors and timeouts are retried 3 times with exponential backoff; HTTP 429 once. One provider writes a draft end to end; `--provider` forces one without fallback.
+- **Guards with graceful degradation.** Every generated text is checked, regenerated up to 3 times, and then falls back to a template (short description) or is left out with a warning (meta description). Guards cover:
+  - banned phrases in `config/banned_phrases.json` (clichés, misleading, health claims, false craft facts such as claiming to have designed or shaped the stones), matched with Turkish-aware folding;
+  - structure words (`katmanlı`, `çift sıra`, `zincir`, …) allowed only if the product name contains them;
+  - design features named in the product name must appear in the text;
+  - at most one craft word (`el emeği`, `tek tek`, `özenle`) per intro;
+  - correct Turkish characters (ASCII-folded spellings of known words are rejected in alt texts);
+  - vision output must not name the clasp or metal, which come from attributes, not from the photo.
+- **Constrained colors, structured output.** The vision model returns JSON (`response_mime_type="application/json"`); code keeps only colors from the allowed list (max 2, `metalik` only with one base color).
+- **Few-shot instead of fine-tuning.** Examples in `config/examples.json` and `config/seo.json` are filtered per product (material class, banned phrases) and put in the prompt. Changing the voice means editing JSON.
+- **HTML entities normalized at the read boundary.** WooCommerce returns `&amp;`-style entities in names and terms; they are unescaped when reading so guards and comparisons see real text.
+
+## Safety
+
+- **Read-only by default.** Every command that can write is a dry run until `--write` is given.
+- **Preview, then y/N.** `apply`, `seo` and `vision` show the result and ask before writing. Autofill is the one unattended path (see below).
+- **Only text fields.** Writes go to description, short description, tags, Yoast meta and image alt text. Price, stock, attributes and the product name are never sent.
+- **Fill-only-empty.** Existing text is never overwritten; other `_yoast_*` keys are never touched.
+- **Backup before every write.** Old values go to `data/backups.sqlite` (append-only). `eyla backup <id>` creates one manually.
+- **Re-fetch verification.** After a write the product is fetched again and compared with what was sent.
+- **Saved drafts.** `eyla draft <id>` / `apply <id>` save the draft to `data/drafts/`; `apply <id> --write` writes that draft while the product's name, categories, attributes and modification date are unchanged. `--fresh` forces a new one.
+- **Provenance marker.** Each written product gets an `_eyla_generated` meta key recording provider and model per field. A product with that marker is never filled again.
+
+## Automation
+
+`.github/workflows/autofill.yml` runs `eyla autofill --limit 5` every 30 minutes and on manual dispatch (a manual run is a dry run unless the `write` box is ticked). It runs `uv run pytest -q` first and stops if tests fail; credentials are repository secrets; runs never overlap and time out after 10 minutes.
+
+Autofill only touches products with status `draft` whose description and short description are both empty, and skips products with missing required attributes or banned phrases in the output. Publishing is the approval step: nothing is visible to customers until the owner reads the draft and publishes it, and published products are never changed.
+
+## Measuring quality
+
+`uv run eyla edits` compares each marked product's generated texts with what is in the store now (HTML stripped, entities unescaped, whitespace collapsed) and prints the edit rate per field, overall and per (field, provider). `--show ID` prints a colored word diff; `--csv [PATH]` writes the rows (default `data/edits.csv`).
+
+Results will be added once the full catalog (~150 products) is processed.
+
+### Provider choice
+
+Chain: Gemini main → Gemini lite → Groq `gpt-oss-120b`. The Groq model was compared on 4 products (52540, 52573, 52588, 52526):
 
 | Model | Result |
 |---|---|
@@ -41,29 +173,48 @@ The Groq model was compared on 4 products (52540, 52573, 52588, 52526):
 
 Since `gpt-oss-120b` passed, `autofill --write` publishes its text like Gemini's. Provider and model are recorded per field in `_eyla_generated`, so `eyla edits` can compare them, and `apply` still warns when a fallback provider wrote a draft.
 
-## Setup
+## Limitations
+
+- Free-tier API quotas limit how many products can be processed per day.
+- The catalog processed so far is small.
+- Guards are lexical (word-based), not semantic: a sentence that avoids every banned word can still be wrong.
+- Output quality varies by provider.
+
+## Setup and usage
+
+Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+
 ```bash
 uv sync
 cp .env.example .env   # then fill in the values
-uv run eyla
-uv run pytest
+uv run pytest -q       # 845 tests, no network needed
 ```
 
-## Automation
-`.github/workflows/autofill.yml` runs `eyla autofill --limit 5` every 30 minutes (GitHub only runs schedules from the default branch). It runs the tests first and stops if they fail. Scheduled runs use `--write`. A manual run (Actions → Autofill → Run workflow) is a dry run unless the `write` box is ticked. Runs never overlap and are cut off after 10 minutes.
+| Variable | Purpose |
+|---|---|
+| `WC_BASE_URL`, `WP_USERNAME`, `WP_APP_PASSWORD` | WooCommerce / WordPress access (application password) |
+| `GEMINI_API_KEY` | Gemini text and vision (without it, the vision step is skipped) |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `GEMINI_VISION_MODEL` | Model overrides (vision defaults to the text model) |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Groq fallback provider |
+| `GEMINI_TEMPERATURE`, `GROQ_TEMPERATURE` | Optional sampling temperature |
 
-- **Saved drafts:** `eyla draft <id>` and `eyla apply <id>` save the draft to `data/drafts/<id>.json`. `apply <id> --write` shows and writes that draft, after the usual y/N, while the product's name, categories, attributes and modification date are unchanged; otherwise it says why and generates a new one. `--fresh` forces a new one, and is also needed after editing the config files, which are not part of that check. The file is deleted after a verified write. Autofill does not use saved drafts.
-- **SEO only:** `eyla seo <id>` fills only the empty Yoast fields (keyphrase, title, meta description) of a published or draft product; `eyla seo --all-missing [--limit N]` lists every product with an empty one and works through them by id, 5 by default (products with nothing that can be filled do not count). It is a dry run unless `--write` is given, which asks y/N per product, backs up the old values, sends only `meta_data`, and re-fetches to verify. Descriptions are never sent. `--fresh`, `--provider` and saved drafts (`data/drafts/seo/`) work as in `apply`; Fallback providers' output is shown with a warning before the y/N. The new fields are merged into `_eyla_generated`. A marker holding only SEO fields does not stop autofill from filling that product's texts later.
-- **Draft-only rule:** autofill only touches products with status `draft` whose description and short description are both empty. Published products and products with any existing text are never changed. It also skips products with missing required attributes or banned phrases in the generated text, and re-checks a product right before writing in case it was edited meanwhile.
-- **Short description:** one sentence written by the LLM (the same provider that wrote the intro) from the same facts: material phrase, pearl shape and pendant shape (names like `Barok Uçlu ...` give "barok inci uçlu"), product type and series name. Code checks it (one sentence, at most 120 characters, ends with an emoji, does not start with "Bu", names the material and type and the pendant shape, ends with a simple-present verb and never -yor, no banned phrases, at most two praise adjectives) and asks again, up to 3 tries. If all fail, the template sentence from `config/short_description.json` is used. The spec line (` · ` separated materials, metal and sizes) is always built by code. A product with an unknown material or type is skipped with a reason.
-- **Yoast SEO:** `_yoast_wpseo_focuskw` (lowercase "<main material> <type>"; type from `category_types` in `config/seo.json`) and `_yoast_wpseo_title` ("<name> | <brand>", brand from `config/seo.json`, at most 60 characters) are built by code; `_yoast_wpseo_metadesc` is written by the same LLM provider as the intro (120–155 characters, keyphrase exactly once and starting within the first 70, all few-shot examples in `config/seo.json` sent for every product, no emoji or hashtags, same phrase guards plus its own `banned` list there; left out with a warning if still invalid after 3 retries). Only empty fields are filled; other `_yoast_*` keys are never touched. `apply --write` and autofill send them in the same PUT as the texts, after saving the old values to the backup database, and re-fetch to verify. In GitHub Actions that database is discarded with the runner.
-- **`_eyla_generated` marker:** every written product gets this meta key, a JSON value with the written values, `generated_at` (UTC) and `fields`: `provider` and `model` per field (description and meta_description: the LLM; short_description: the LLM provider and model, or provider `template-fallback` with the template id such as `any-2` when all 3 tries failed validation; focus_keyphrase and seo_title: provider `code`). Old markers with one top-level `provider` still read: their short description shows as `unknown-legacy`. A product whose marker records its texts is never filled again, even if its text is later emptied. To let autofill redo a product, delete the meta key in WordPress.
-- **Secrets:** set `WC_BASE_URL`, `WP_USERNAME`, `WP_APP_PASSWORD`, `GEMINI_API_KEY` and `GROQ_API_KEY` as repository secrets.
-- **Locally:** `uv run eyla autofill` is a dry run; add `--write` to write, `--limit N` to cap how many products are written and `--id N` to target one product.
-- **Measuring human edits:** `uv run eyla edits` (read-only) compares each marked product's generated texts with the current ones (HTML stripped, entities unescaped, whitespace collapsed) and prints edit % per field plus a summary, overall and per (field, provider). `--show ID` prints a colored word diff (removed red, added green); `--csv [PATH]` writes the rows (default `data/edits.csv`).
+| Command | What it does |
+|---|---|
+| `uv run eyla` | List products, show a sample draft (with the fake writer) and attribute warnings |
+| `eyla draft <id> [--fresh] [--provider P]` | Generate and save a draft, no write |
+| `eyla apply <id> [--write] [--fresh] [--provider P]` | Preview the draft; with `--write`, y/N then backup, write, verify |
+| `eyla seo <id> \| --all-missing [--limit N] [--write]` | Fill only empty Yoast fields |
+| `eyla vision <id> [--write]` | Colors (as tags) and image alt texts only |
+| `eyla autofill [--write\|--dry-run] [--limit N] [--id N]` | Unattended fill of empty draft products |
+| `eyla edits [--show ID] [--csv [PATH]]` | Measure how much the owner edited generated texts |
+| `eyla compare <id> --models m1,m2` | Compare Groq models side by side on one product (read-only) |
+| `eyla backup <id>` | Save a product's current text fields to the local backup database |
 
-## Roadmap (all planned, none implemented yet)
-- Real LLM intro writer
-- SQLite backup of old values
-- Write text fields back to WooCommerce after review
-- Measure how much mom edits the drafts, by diff
+`--verbose` on `draft`, `apply` and `vision` prints a timing line per external call.
+
+## Future work
+
+- Anklet (halhal) size attribute.
+- A Claude `IntroWriter`, to demonstrate swapping providers behind the Protocol.
+- Dynamic few-shot selection (today examples are filtered by material class, not by similarity).
+- An offline eval set, so a prompt or model change can be scored without touching the store.
