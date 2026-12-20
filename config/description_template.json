@@ -46,6 +46,11 @@
     "no_health_claims": "No health or energy claims about the materials: never say şifa, enerji, negatif, iyileştir.",
     "craft_description": "Describe the craft only as stringing and preparing by hand (dizmek, hazırlamak, el emeği); never as shaping, carving, polishing or processing the stones. Never use any form of 'tasarla' (tasarlandı, tasarladık, tasarlar, tasarlanmış...), whatever the subject; the noun 'tasarım' is fine ('bu tasarım')."
   },
+  "non_worn": {
+    "rule": "This piece is not worn on the body (it is a keychain or a bag charm): never say where or how it is worn or put on, and never use these words or their forms: {words}. Describe only its look and everyday use (anahtar, çanta, günlük kullanım).",
+    "body_words": ["boynunuzda", "bileğinizde", "kulağınızda", "parmağınızda", "üzerinizde", "teninizde", "takın", "takarken"],
+    "care_skip_words": ["takın", "takarken", "takma", "giy"]
+  },
   "color_reminder": "Reminder (applies even if the examples above do otherwise): do not mention any color or tone unless the color word appears in the product title or attributes below.",
   "intro_conditional_rules": {
     "series_name": "The product name contains the series name '{series}'. You may use it once, exactly as written; never write the full product name.",
@@ -123,6 +128,8 @@
     "clasp_types": "Kilit",
     "bracelet_sizes": "Bileklik ölçüsü",
     "necklace_lengths": "Kolye boyu",
+    "earring_lengths": "Küpe boyu",
+    "ring_sizes": "Yüzük ölçüsü",
     "extension_chain": "Uzatma zinciri"
   },
   "fixed_text": {

@@ -18,6 +18,23 @@
     "Anahtarlık": "anahtarlık",
     "Çanta Aksesuarı": "çanta aksesuarı"
   },
+  "category_kinds": {
+    "İnci Bileklik": "worn",
+    "Doğal Taş Bileklik": "worn",
+    "Bileklik": "worn",
+    "İnci Kolye": "worn",
+    "Doğal Taş Kolye": "worn",
+    "Kolye": "worn",
+    "İnci Set": "worn",
+    "Doğal Taş Set": "worn",
+    "Setler": "worn",
+    "İnci Küpe": "worn",
+    "Küpe": "worn",
+    "Halhal": "worn",
+    "Yüzük": "worn",
+    "Anahtarlık": "non_worn",
+    "Çanta Aksesuarı": "non_worn"
+  },
   "metadesc": {
     "min_chars": 120,
     "max_chars": 155,

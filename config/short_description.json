@@ -40,9 +40,13 @@
   "types": {
     "bileklik": {"dative": "bilekliğe", "place": "bileğinizde"},
     "kolye": {"dative": "kolyeye", "place": "boynunuzda"},
-    "set": {"dative": "sete", "place": "üzerinizde"}
+    "set": {"dative": "sete", "place": "üzerinizde"},
+    "küpe": {"dative": "küpeye", "place": "kulağınızda"},
+    "yüzük": {"dative": "yüzüğe", "place": "parmağınızda"},
+    "anahtarlık": {"dative": "anahtarlığa", "place": "yanınızda"},
+    "çanta aksesuarı": {"dative": "çanta aksesuarına", "place": "çantanızda"}
   },
-  "type_priority": ["set", "kolye", "bileklik"],
+  "type_priority": ["set", "kolye", "bileklik", "küpe", "yüzük", "anahtarlık", "çanta aksesuarı"],
   "adjective_pairs": ["sade ve zarif", "sade ve şık", "zarif ve modern", "doğal ve zarif", "sade ve modern"],
   "templates_any": [
     "{mat_from} oluşan {type}, {adj} bir görünüm sunar.",
