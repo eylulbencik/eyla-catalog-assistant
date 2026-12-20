@@ -212,8 +212,8 @@ def test_no_material_is_unsupported(builder):
 
 
 def test_unknown_type_is_skipped_with_a_clear_reason(builder):
-    with pytest.raises(UnsupportedProduct, match="unknown product type.*Küpe"):
-        builder.build(make_product(0, category="Küpe"))
+    with pytest.raises(UnsupportedProduct, match="unknown product type.*Halhal"):
+        builder.build(make_product(0, category="Halhal"))
 
 
 def test_unsupported_product_fails_before_the_llm_is_called():

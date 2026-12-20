@@ -44,6 +44,10 @@ PROVIDERS = {
 BRACELET_KEYWORD = "bileklik"
 NECKLACE_KEYWORD = "kolye"
 SET_KEYWORD = "set"
+# Exact category names (folded): these decide which size attribute a product needs.
+EARRING_CATEGORIES = {"küpe", "inci küpe"}
+RING_CATEGORIES = {"yüzük"}
+NO_SIZE_CATEGORIES = {"anahtarlık", "çanta aksesuarı"}  # keychains and bag charms have no size
 # Stone values also come from the store; this one marks pearl products.
 PEARL_KEYWORD = "İnci"
 
@@ -51,6 +55,8 @@ PEARL_KEYWORD = "İnci"
 def _missing_fields(product: Product) -> list[str]:
     """Return the labels of required attributes that are empty for this product."""
     category = " ".join(product.categories).casefold()
+    names = {fold(c) for c in product.categories}
+    no_size = bool(names & NO_SIZE_CATEGORIES)
     is_set = SET_KEYWORD in category
     has_pearl = any(fold(PEARL_KEYWORD) in fold(stone) for stone in product.stone_types)
     has_other_stone = any(fold(PEARL_KEYWORD) not in fold(stone) for stone in product.stone_types)
@@ -61,8 +67,10 @@ def _missing_fields(product: Product) -> list[str]:
         ("stone size", product.stone_size, has_other_stone),
         ("clasp type", product.clasp_types, True),
         ("extension chain", product.extension_chain, True),
-        ("bracelet size", product.bracelet_sizes, BRACELET_KEYWORD in category or is_set),
-        ("necklace length", product.necklace_lengths, NECKLACE_KEYWORD in category or is_set),
+        ("bracelet size", product.bracelet_sizes, not no_size and (BRACELET_KEYWORD in category or is_set)),
+        ("necklace length", product.necklace_lengths, not no_size and (NECKLACE_KEYWORD in category or is_set)),
+        ("earring length", product.earring_lengths, not no_size and bool(names & EARRING_CATEGORIES)),
+        ("ring size", product.ring_sizes, not no_size and bool(names & RING_CATEGORIES)),
     ]
     return [label for label, values, needed in required if needed and not values]
 
@@ -73,6 +81,10 @@ def _size(product: Product) -> str:
         parts.append(f"B: {size_range(product.bracelet_sizes)}")
     if product.necklace_lengths:
         parts.append(f"N: {size_range(product.necklace_lengths)}")
+    if product.earring_lengths:
+        parts.append(f"E: {size_range(product.earring_lengths)}")
+    if product.ring_sizes:
+        parts.append(f"R: {', '.join(product.ring_sizes)}")
     return " / ".join(parts) or "-"
 
 

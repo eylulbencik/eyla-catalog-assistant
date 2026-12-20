@@ -24,6 +24,9 @@ YOAST_KEYS = {
 CODE_FIELDS = ("focus_keyphrase", "seo_title")
 CODE_PROVIDER = "code"
 
+WORN = "worn"
+NON_WORN = "non_worn"
+
 _TRAILING_SEPARATORS = " -–—|&+,;:·/"
 
 
@@ -75,6 +78,12 @@ class SeoBuilder:
         owned = {lower_tr(c) for c in product.categories}
         kinds = [kind for category, kind in self._cfg["category_types"].items() if lower_tr(category) in owned]
         return min(kinds, key=lambda k: priority.index(k) if k in priority else len(priority), default=None)
+
+    def kind(self, product: Product) -> str:
+        """"worn" or "non_worn", from the category map; "non_worn" if any category says so, else "worn"."""
+        owned = {lower_tr(c) for c in product.categories}
+        kinds = {kind for category, kind in self._cfg.get("category_kinds", {}).items() if lower_tr(category) in owned}
+        return NON_WORN if NON_WORN in kinds else WORN
 
     def title(self, name: str) -> str:
         """"<name> | <brand>"; a name that does not fit is cut at a word boundary, without ellipsis."""

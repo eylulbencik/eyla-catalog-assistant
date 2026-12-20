@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eyla.edits import normalize
 from eyla.models import Product
-from eyla.seo import YOAST_KEYS, SeoBuilder, clean_metadesc, is_emoji
+from eyla.seo import NON_WORN, YOAST_KEYS, SeoBuilder, clean_metadesc, is_emoji
 from eyla.tags import TagBuilder
 from eyla.short_description import ShortDescriptionBuilder, UnsupportedProduct, lower_tr
 from eyla.text import fold, size_range
@@ -151,6 +151,29 @@ class SuggestionGenerator:
         """"pearl", "stone" or "mixed"."""
         return self._short.material_class(product)
 
+    def product_kind(self, product: Product) -> str:
+        """"worn" or "non_worn" (keychains, bag charms), from the category map in seo.json."""
+        return self._seo.kind(product)
+
+    def is_non_worn(self, product: Product) -> bool:
+        return self.product_kind(product) == NON_WORN
+
+    def _non_worn_words(self, product: Product) -> list[str]:
+        """Body-placement words that a non-worn product's texts must not use; [] for worn products."""
+        return self._template["non_worn"]["body_words"] if self.is_non_worn(product) else []
+
+    def non_worn_rule(self, product: Product) -> str | None:
+        """The prompt rule against body-placement words; None for worn products."""
+        if not self.is_non_worn(product):
+            return None
+        cfg = self._template["non_worn"]
+        return cfg["rule"].format(words=", ".join(cfg["body_words"]))
+
+    def _body_free(self, product: Product, examples: list[Any], text_of: Callable[[Any], str]) -> list[Any]:
+        """Examples without body-placement words when the product is not worn (they would contradict the rule)."""
+        words = self._non_worn_words(product)
+        return [e for e in examples if not any(self._has_banned_match(fold(text_of(e)), fold(w)) for w in words)]
+
     def _intro_rules(self, product: Product) -> dict[str, str]:
         """The intro rules for the product's material class: a null in the class rules removes a rule."""
         rules: dict[str, str | None] = {**self._template["intro_rules"]}
@@ -162,6 +185,8 @@ class SuggestionGenerator:
             rules["structure"] = conditional["structure"].format(structure=", ".join(structure))
         if not self._has_banned_match(lower_tr(product.name), "zincir"):
             rules["no_chain"] = conditional["no_chain"]
+        if rule := self.non_worn_rule(product):
+            rules["non_worn"] = rule
         return {key: value for key, value in rules.items() if value is not None}
 
     @staticmethod
@@ -193,7 +218,8 @@ class SuggestionGenerator:
         product any pearl wording, and structures its name does not mention. Matched like banned
         phrases (word start, suffixes allowed)."""
         folded = fold(text)
-        found = [
+        found = [("wording", word) for word in self._non_worn_words(product) if self._has_banned_match(folded, fold(word))]
+        found += [
             ("wording", phrase)
             for rule in self._material_wording(product).values()
             for phrase in rule["forbidden"]
@@ -235,17 +261,19 @@ class SuggestionGenerator:
             return []
         return ["", header, *(f"Example {n}:\n{text}" for n, text in enumerate(texts, 1))]
 
-    def _example_lines(self, kind: str, material_class: str) -> list[str]:
+    def _example_lines(self, kind: str, material_class: str, product: Product) -> list[str]:
         """Few-shot examples of one kind from examples.json (only "intro" exists)."""
         examples = self._for_class(self._examples.get(kind, []), material_class)
         texts = [f"{e['p1']}\n\n{e['p2']}" if isinstance(e, dict) else e for e in examples]
+        texts = self._body_free(product, texts, str)
         return self._example_block(
             "Examples of the desired style (do not copy, write a new text for this product):", texts
         )
 
-    def _metadesc_example_lines(self) -> list[str]:
+    def _metadesc_example_lines(self, product: Product) -> list[str]:
         """All of them, whatever the material class: they set the tone, not the facts."""
         texts = [f"Focus keyphrase: {e['keyphrase']}\n{e['text']}" for e in self._seo.examples]
+        texts = self._body_free(product, texts, str)
         return self._example_block(
             "Examples of the desired tone (do not copy them or their closing phrases, and take no facts "
             "such as shape, color, stones or sizing from them):",
@@ -299,7 +327,7 @@ class SuggestionGenerator:
             *self._wording_lines(product),
             *self._fact_lines(),
             *self._banned_lines(avoid),
-            *self._example_lines("intro", self.material_class(product)),
+            *self._example_lines("intro", self.material_class(product), product),
             "",
             self._template["color_reminder"],
             "",
@@ -314,7 +342,11 @@ class SuggestionGenerator:
 
     def build_short_specs(self, product: Product) -> str:
         """"<stone> · <metal> · <size range>" from attributes; missing parts are skipped."""
-        sizes = [size_range(o) for o in (product.bracelet_sizes, product.necklace_lengths) if o]
+        sizes = [
+            size_range(o) for o in (product.bracelet_sizes, product.necklace_lengths, product.earring_lengths) if o
+        ]
+        if product.ring_sizes:  # ring sizes are numbers without a unit
+            sizes.append(", ".join(product.ring_sizes))
         parts = [", ".join(product.stone_types), ", ".join(product.metal), " / ".join(sizes)]
         return " · ".join(part for part in parts if part)
 
@@ -325,6 +357,14 @@ class SuggestionGenerator:
             for field, label in self._template["spec_labels"].items()
             if (values := getattr(product, field))
         ]
+
+    def _care_lines(self, product: Product) -> list[str]:
+        """The fixed care lines; a non-worn product skips those that mention wearing."""
+        lines = self._template["fixed_text"]["care"]
+        if not self.is_non_worn(product):
+            return lines
+        skip = self._template["non_worn"]["care_skip_words"]
+        return [line for line in lines if not any(self._has_banned_match(fold(line), fold(w)) for w in skip)]
 
     def ensure_ending(self, text: str, symbol: str | None = None) -> str:
         """End the text with the closing symbol (the intro's by default), preceded by exactly one space."""
@@ -420,12 +460,13 @@ class SuggestionGenerator:
             "Rules:",
             *(f"- {rule}" for rule in self._seo.rules),
             *(f"- {self._seo.pendant_rule.format(shape=shape)}" for shape in self.pendant_shapes(product)),
+            *(f"- {rule}" for rule in [self.non_worn_rule(product)] if rule),
             f"- {self._structure_rule()}",
             f"- Focus keyphrase: {keyphrase}",
             *self._wording_lines(product),
             *self._fact_lines(),
             *self._banned_lines(avoid, self._seo.banned),
-            *self._metadesc_example_lines(),
+            *self._metadesc_example_lines(product),
             "",
             self._template["color_reminder"],
             "",
@@ -494,11 +535,11 @@ class SuggestionGenerator:
 
     # --- short description sentence: written by the LLM, checked by code -----------------------------
 
-    def _short_examples(self, material_class: str) -> list[str]:
+    def _short_examples(self, material_class: str, product: Product) -> list[str]:
         examples = self._for_class(self._short.settings.get("examples", []), material_class)
+        texts = self._body_free(product, [e["text"] if isinstance(e, dict) else e for e in examples], str)
         return self._example_block(
-            "Examples of the desired style (do not copy, write a new sentence for this product):",
-            [e["text"] if isinstance(e, dict) else e for e in examples],
+            "Examples of the desired style (do not copy, write a new sentence for this product):", texts
         )
 
     def build_short_prompt(self, product: Product, avoid: list[str] | None = None) -> str:
@@ -519,6 +560,7 @@ class SuggestionGenerator:
             for rule in cfg["prompt_rules"]
         ]
         rules += [cfg["pendant_rule"].format(shape=shape) for shape in pendant]
+        rules += [rule for rule in [self.non_worn_rule(product)] if rule]
         return "\n".join([
             "Write the short description sentence in Turkish for a handmade jewelry piece.",
             "",
@@ -528,7 +570,7 @@ class SuggestionGenerator:
             *self._wording_lines(product),
             *self._fact_lines(),
             *self._banned_lines(avoid),
-            *self._short_examples(self.material_class(product)),
+            *self._short_examples(self.material_class(product), product),
             "",
             self._template["color_reminder"],
             "",
@@ -615,7 +657,7 @@ class SuggestionGenerator:
             "intro": intro,
             "stone_meanings": "\n".join(self.stone_meaning_lines(product)),
             "specs": "\n".join(specs),
-            "care": "\n".join([fixed["care_title"], *(f"• {line}" for line in fixed["care"])]),
+            "care": "\n".join([fixed["care_title"], *(f"• {line}" for line in self._care_lines(product))]),
             "packaging": fixed["packaging"],
             "styling_tip": fixed["styling_tip"],
             "shipping": fixed["shipping"],

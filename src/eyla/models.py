@@ -37,6 +37,8 @@ class Product(BaseModel):
     stone_size: list[str] = []
     bracelet_sizes: list[str]
     necklace_lengths: list[str]
+    earring_lengths: list[str] = []
+    ring_sizes: list[str] = []
     clasp_types: list[str]
     extension_chain: list[str]
     image_urls: list[str]
@@ -64,6 +66,8 @@ class Product(BaseModel):
             stone_size=_attribute_options(attributes, "tas-boyutu"),
             bracelet_sizes=_attribute_options(attributes, "bileklik-olcusu"),
             necklace_lengths=_attribute_options(attributes, "kolye-boyu"),
+            earring_lengths=_attribute_options(attributes, "kupe-boyu"),
+            ring_sizes=_attribute_options(attributes, "yuzuk-olcusu"),
             clasp_types=_attribute_options(attributes, "kilit-turu"),
             extension_chain=_attribute_options(attributes, "uzatma-zinciri"),
             image_urls=[img["src"] for img in data.get("images", [])],
