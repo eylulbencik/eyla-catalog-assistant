@@ -1,0 +1,13 @@
+{
+  "allowed": [
+    "beyaz", "somon", "pastel", "pembe", "lila", "mor", "mavi", "yeşil", "siyah", "gri",
+    "altın", "gümüş", "çok renkli", "metalik"
+  ],
+  "max_colors": 2,
+  "finish": "metalik",
+  "rules": [
+    "Pick at most 2 colors, only from the allowed list, written exactly as listed (Turkish, lowercase).",
+    "'metalik' is a finish, never a color on its own: use it only together with exactly one base color from the list (for example metalik + altın, metalik + yeşil, metalik + gri), and then use no other color.",
+    "Name the colors of the jewelry piece itself, not the background, the hand or the packaging."
+  ]
+}

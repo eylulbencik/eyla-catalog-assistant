@@ -33,7 +33,9 @@
     "format": "Exactly two paragraphs separated by one blank line.",
     "paragraph_1": "1-2 sentences that introduce the piece.",
     "paragraph_2": "Exactly 1 sentence about the natural variation of the pearls; it must end with the closing symbol.",
-    "product_name": "Do not repeat the full product name; start naturally, e.g. 'Bu bileklik'.",
+    "product_name": "Do not repeat the full product name. The first word must never be 'Bu'; start with a visible feature of the piece (its material, color or structure).",
+    "describe_visible": "Describe what the piece actually looks like (material, shape, structure, and colors only where allowed) instead of general praise such as zarif, şık or estetik.",
+    "craft_words": "Use at most ONE of these craft words in the whole intro: 'el emeği' (any form), 'tek tek', 'özenle'.",
     "must_end_with": "✨",
     "pearl_term": "gerçek tatlı su incisi",
     "pearl_shape": "If the product name contains a pearl shape word (barok, amorf, oval, yuvarlak), put it right before the pearl term, e.g. 'gerçek barok tatlı su incisi', unless the product data says only the pendant has that shape; then never apply it to the other pearls.",
@@ -50,6 +52,22 @@
     "rule": "This piece is not worn on the body (it is a keychain or a bag charm): never say where or how it is worn or put on, and never use these words or their forms: {words}. Describe only its look and everyday use (anahtar, çanta, günlük kullanım).",
     "body_words": ["boynunuzda", "bileğinizde", "kulağınızda", "parmağınızda", "üzerinizde", "teninizde", "takın", "takarken"],
     "care_skip_words": ["takın", "takarken", "takma", "giy"]
+  },
+  "design_features": {
+    "words": ["sarmal", "burgu", "iki sıra", "çift sıra", "katmanlı", "uçlu", "barok", "amorf", "oval"],
+    "name_only": ["uçlu", "barok", "amorf", "oval"],
+    "intro_rule": "The product name contains these design features: {features}. The intro must mention them, written as the name states them.",
+    "short_rule": "The product name contains these design features: {features}. The sentence must mention at least one of them, written as the name states it.",
+    "problem": "it must mention at least one design feature of the product name: {features}"
+  },
+  "craft_words": ["el emeği", "tek tek", "özenle"],
+  "max_craft_words": 1,
+  "vision": {
+    "header": "Visible in the photos (facts from the image analysis; you may use them, never add visual details beyond them):",
+    "colors": "- colors: {colors}",
+    "summary": "- what is visible: {summary}",
+    "no_colors_rule": "You may mention only these colors, which are seen in the photos: {colors}. Never mention any other color or tone.",
+    "color_reminder": "Reminder (applies even if the examples above do otherwise): the only colors you may mention are those listed under the photo facts below ({colors}); no other color or tone."
   },
   "color_reminder": "Reminder (applies even if the examples above do otherwise): do not mention any color or tone unless the color word appears in the product title or attributes below.",
   "intro_conditional_rules": {

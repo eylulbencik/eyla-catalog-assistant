@@ -19,6 +19,7 @@
     "The last word before the emoji must be a verb in the simple present tense (geniş zaman), for example 'sunar', 'katar', 'tamamlar'; never a verb ending in -yor.",
     "Use at most {max_praise} praise adjectives (such as zarif, şık, sade, modern).",
     "The subject is the product (kolye, bileklik, set) or the wearer. Pearls and stones may only describe the look, never perform an action.",
+    "Never join the materials to the product with 've' (not 'incileri ve sarmal detaylı kolye'); use the instrumental: 'incileriyle ... kolye'.",
     "Say how it looks or where it fits (günlük, özel gün, kombin); say nothing about making, designing or crafting.",
     "Answer with the sentence only."
   ],
